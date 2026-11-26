@@ -32,6 +32,9 @@ dependencies = [
     "rns>=1.0.0",
 ]
 
+[project.scripts]
+rrcpd = "rrcp.cli:main"
+
 [project.urls]
 Specification = "https://github.com/bergie/rrcp/blob/main/SPEC.md"
 

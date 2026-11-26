@@ -1,0 +1,230 @@
+"""rrcpd — spool scheduler, transport daemon, and execution dispatcher.
+
+Companion tooling per SPEC.md §2: the daemon wires one share's
+:class:`~rrcp.sync.engine.SyncEngine` to a spool, the RNS transport CLA,
+and the Dacar-enforcing dispatcher, then keeps the share converging with
+a configured one-hop peer. Reply jobs (sync-pull, outbound sync-delta)
+are enqueued into the local spool and ride whichever link exists —
+including the inbound link the peer opened — so a single link carries
+the full bidirectional §6.2 verb flow.
+"""
+
+import argparse
+import os
+import sys
+import time
+import uuid
+
+from . import Envelope
+from .auth import RELATION_READ, RELATION_WRITE, ShareAuthority, SharePolicy
+from .dispatcher import Dispatcher
+from .spool import Spool
+from .sync.engine import SyncEngine
+from .sync.index import SyncIndex
+
+DEFAULT_TTL = 604800  #: one week (§3.1)
+
+
+def build_handlers(engine, spool, authority, identity_hash, peer_hash, ttl=DEFAULT_TTL, now=None):
+    """Return the allowlisted §6.2 handlers wired to reply-job enqueueing.
+
+    *authority* must be able to mint caps for *identity_hash* (this
+    node's grants on the shared namespace); jobs address *peer_hash*.
+    """
+
+    def _time():
+        if now is None:
+            return int(time.time())
+        if callable(now):
+            return int(now())
+        return int(now)
+
+    def enqueue(cmd, grade, payload, relation):
+        created = _time()
+        envelope = Envelope(
+            {
+                "v": "1",
+                "id": uuid.uuid4().hex[:8],
+                "grade": grade,
+                "src": identity_hash.hex(),
+                "dst": peer_hash.hex(),
+                "created": str(created),
+                "ttl": str(ttl),
+                "cmd": cmd,
+                "args": f"share={engine.index.share}",
+                "cap": authority.mint(relation, identity_hash),
+            },
+            payload,
+        )
+        spool.enqueue(envelope)
+
+    def sync_manifest(envelope, args):
+        decision = engine.receive_manifest(envelope.payload)
+        if decision.pull:
+            pull_payload = ("\n".join(decision.pull) + "\n").encode()
+            enqueue("sync-pull", "A", pull_payload, RELATION_READ)
+        if decision.delta:
+            enqueue("sync-delta", "G", decision.delta, RELATION_WRITE)
+
+    def sync_pull(envelope, args):
+        paths = [path for path in envelope.payload.decode("ascii").split("\n") if path]
+        delta = engine.build_pull_delta(paths)
+        if delta:
+            enqueue("sync-delta", "G", delta, RELATION_WRITE)
+
+    def sync_delta(envelope, args):
+        engine.apply_delta(envelope.payload)
+
+    return {
+        "sync-manifest": sync_manifest,
+        "sync-pull": sync_pull,
+        "sync-delta": sync_delta,
+    }
+
+
+def load_owner(owner_key_file):
+    """Load the share owner's Ed25519 signing key from a PEM file."""
+    from cryptography.hazmat.primitives import hashes, serialization
+
+    owner_key = serialization.load_pem_private_key(
+        open(owner_key_file, "rb").read(), password=None
+    )
+    digest = hashes.Hash(hashes.SHA256())
+    digest.update(owner_key.public_key().public_bytes_raw())
+    return owner_key, digest.finalize()[:16]
+
+
+def build_node(args):
+    """Wire spool, engine, dispatcher, and transport from CLI arguments."""
+    import RNS
+
+    from .transport import Transport
+
+    os.makedirs(args.share_root, exist_ok=True)
+    spool = Spool(args.spool)
+    identity = RNS.Identity.from_file(args.identity)
+    owner_key, owner_hash = load_owner(args.owner_key)
+    salt = bytes.fromhex(args.salt)
+    policy = SharePolicy(
+        owner_hash, salt=salt, owner_public_key=owner_key.public_key().public_bytes_raw()
+    )
+    index = SyncIndex(share=args.share, root=args.share_root, node=args.node)
+    engine = SyncEngine(index, args.share_root)
+    authority = ShareAuthority(args.share, owner_key, owner_hash, salt=salt)
+    peer_hash = bytes.fromhex(args.peer) if args.peer else None
+    handlers = build_handlers(engine, spool, authority, identity.hash, peer_hash)
+    dispatcher = Dispatcher(spool, policy, handlers)
+    transport = Transport(identity, spool, dispatcher)
+    return spool, engine, dispatcher, transport, authority, identity
+
+
+def run_daemon(args):
+    import RNS
+
+    if args.rns_config:
+        RNS.Reticulum(args.rns_config)
+    else:
+        RNS.Reticulum()
+
+    spool, engine, dispatcher, transport, authority, identity = build_node(args)
+    peer_hash = bytes.fromhex(args.peer) if args.peer else None
+    transport.announce()
+    print(f"rrcpd: announcing {transport.destination_hash.hex()}", file=sys.stderr)
+
+    next_scan = 0.0
+    next_announce = 0.0
+    next_connect = 0.0
+    try:
+        while True:
+            now = time.monotonic()
+            if now >= next_announce:
+                transport.announce()
+                next_announce = now + 5
+            if peer_hash and not transport.links and now >= next_connect:
+                try:
+                    transport.connect(peer_hash)
+                except ConnectionError as exc:
+                    print(f"rrcpd: {exc}", file=sys.stderr)
+                next_connect = now + 5
+            if transport.links and now >= next_scan:
+                result = engine.scan()
+                if result.changed:
+                    payload = engine.build_push_delta(result.changed)
+                    if payload:
+                        _enqueue_delta(
+                            spool, authority, identity.hash, peer_hash, engine.index.share, payload
+                        )
+                        print(f"rrcpd: queued {len(result.changed)} changed entries", file=sys.stderr)
+                    manifest = Envelope(
+                        {
+                            "v": "1",
+                            "id": uuid.uuid4().hex[:8],
+                            "grade": "A",
+                            "src": identity.hash.hex(),
+                            "dst": peer_hash.hex(),
+                            "created": str(int(time.time())),
+                            "ttl": str(DEFAULT_TTL),
+                            "cmd": "sync-manifest",
+                            "args": f"share={engine.index.share}",
+                            "cap": authority.mint(RELATION_WRITE, identity.hash),
+                        },
+                        engine.manifest_payload(),
+                    )
+                    spool.enqueue(manifest)
+                next_scan = now + args.interval
+            if transport.links:
+                transport.drain(transport.links[-1])
+            time.sleep(0.2)
+    except KeyboardInterrupt:
+        print("rrcpd: shutting down", file=sys.stderr)
+
+
+def _enqueue_delta(spool, authority, identity_hash, peer_hash, share, payload):
+    envelope = Envelope(
+        {
+            "v": "1",
+            "id": uuid.uuid4().hex[:8],
+            "grade": "G",
+            "src": identity_hash.hex(),
+            "dst": peer_hash.hex(),
+            "created": str(int(time.time())),
+            "ttl": str(DEFAULT_TTL),
+            "cmd": "sync-delta",
+            "args": f"share={share}",
+            "cap": authority.mint(RELATION_WRITE, identity_hash),
+        },
+        payload,
+    )
+    spool.enqueue(envelope)
+    return envelope
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="rrcpd",
+        description="RRCP spool scheduler, transport daemon, and execution dispatcher",
+    )
+    parser.add_argument("--spool", required=True, help="spool directory root")
+    parser.add_argument("--share", required=True, help="share name (Dacar object rrcp:sync:<share>)")
+    parser.add_argument("--share-root", required=True, help="local directory to synchronize")
+    parser.add_argument("--node", required=True, help="this node's name in version vectors")
+    parser.add_argument("--identity", required=True, help="RNS Identity file")
+    parser.add_argument("--owner-key", required=True, help="share owner Ed25519 private key (PEM)")
+    parser.add_argument("--salt", required=True, help="namespace salt (hex)")
+    parser.add_argument("--peer", help="peer transport destination hash (hex); enables one-hop sync")
+    parser.add_argument("--rns-config", help="RNS config directory (default: standard location)")
+    parser.add_argument("--interval", type=int, default=30, help="scan interval seconds")
+    args = parser.parse_args(argv)
+
+    if args.peer and len(args.peer) != 32:
+        parser.error("--peer must be a 32-hex-char transport destination hash")
+    try:
+        bytes.fromhex(args.salt)
+    except ValueError:
+        parser.error("--salt must be hex")
+
+    run_daemon(args)
+
+
+if __name__ == "__main__":
+    main()

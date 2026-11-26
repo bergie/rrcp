@@ -148,6 +148,13 @@ class SyncEngine:
             sha256=local.sha256,
         )
 
+    def build_push_delta(self, entries):
+        """Build a sync-delta carrying the given (e.g. scan-changed) entries."""
+        writer = DeltaWriter()
+        for entry in entries:
+            self._stage_push(writer, entry)
+        return writer.getvalue()
+
     # -- sync-pull (verb 2) --------------------------------------------------
 
     def build_pull_delta(self, paths):
