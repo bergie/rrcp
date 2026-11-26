@@ -122,6 +122,23 @@ class Spool:
         _validate_seen_marker(marker)
         return os.path.exists(os.path.join(self._dir("seen"), marker))
 
+    def receive(self, data):
+        """Parse inbound envelope bytes and atomically move them into ``rx/``.
+
+        Used by convergence layers and sneakernet ingest (§4.1, §4.3):
+        the payload must parse and pass integrity verification, otherwise
+        :class:`EnvelopeError` is raised and nothing is written. Duplicate
+        deliveries overwrite in ``rx/`` — replay protection happens at
+        dispatch time against ``seen/`` (§5).
+        """
+        envelope = parse(data)
+        staging = os.path.join(self._dir("tmp"), envelope.filename)
+        _write_sync(staging, data)
+        destination = os.path.join(self._dir("rx"), envelope.filename)
+        os.replace(staging, destination)
+        _fsync_dir(self._dir("rx"))
+        return envelope
+
     def mark_seen(self, marker):
         """Create a zero-byte ``seen/`` marker for a committed job.
 

@@ -1,0 +1,196 @@
+"""Execution dispatcher — SPEC.md §5.
+
+When a job lands in ``rx/`` the dispatcher runs the pipeline: dedup against
+``seen/``, expiration, Dacar authorization of the ``cap`` token, allowlisted
+handler execution, commit, and ``xferlog`` accounting. Arbitrary shell
+execution is forbidden — only handlers explicitly registered for a ``cmd``
+run, and share-scoped commands are rejected without a valid capability.
+"""
+
+import os
+import time
+
+from .auth import AuthorizationError, required_relation
+from .envelope import EnvelopeError
+from .envelope import parse as parse_envelope
+
+
+class _MalformedEnvelope:
+    """Placeholder for an rx/ file that does not parse (§4.3 ingest junk)."""
+
+    def __init__(self, name):
+        self.id = name[: -len(".rrcp")] if name.endswith(".rrcp") else name
+        self.fields = {"src": "-"}
+        self.cmd = "-"
+        self.grade = "-"
+
+    def has_flag(self, flag):
+        return False
+
+    def sha256(self):
+        return ""
+
+
+class ArgumentError(ValueError):
+    """Envelope ``args`` are malformed."""
+
+
+class UnknownCommandError(KeyError):
+    """No allowlisted handler exists for the command."""
+
+
+def parse_args(value):
+    """Parse ``share=notes base_seq=41`` into a dict."""
+    args = {}
+    for token in (value or "").split(" "):
+        if not token:
+            continue
+        key, sep, val = token.partition("=")
+        if not sep or not key or key in args:
+            raise ArgumentError(f"malformed args token: {token!r}")
+        args[key] = val
+    return args
+
+
+class Receipt:
+    """Outcome of processing one ``rx/`` job.
+
+    ``status`` is one of ``delivered``, ``duplicate``, ``expired``, or
+    ``rejected``; convergence layers turn receipts into Compressed Custody
+    Signals and disposition reports (§4.2, §3.1 flags).
+    """
+
+    def __init__(self, envelope, status, reason=None, size=0, duration_ms=0):
+        self.id = envelope.id
+        self.src = envelope.fields["src"]
+        self.cmd = envelope.cmd
+        self.grade = envelope.grade
+        self.status = status
+        self.reason = reason
+        self.size = size
+        self.duration_ms = duration_ms
+        self.custody = envelope.has_flag("custody")
+        self.report_delivery = envelope.has_flag("report-deliv")
+        self.report_deletion = envelope.has_flag("report-del")
+
+    def __repr__(self):
+        detail = f" ({self.reason})" if self.reason else ""
+        return f"<Receipt {self.id} {self.status}{detail}>"
+
+
+class Dispatcher:
+    """Consumes ``rx/`` jobs through the §5 pipeline.
+
+    *handlers* maps ``cmd`` names to callables ``(envelope, args)``; this
+    is the allowlist. *policy* is a :class:`~rrcp.auth.SharePolicy` and is
+    mandatory — there is no unauthenticated dispatch path.
+    """
+
+    def __init__(self, spool, policy, handlers, now=None):
+        self.spool = spool
+        self.policy = policy
+        self.handlers = dict(handlers)
+        self._now = now
+
+    def _time(self):
+        if self._now is None:
+            return int(time.time())
+        if callable(self._now):
+            return int(self._now())
+        return int(self._now)
+
+    def process_rx(self, bearer="-", now=None):
+        """Process every job currently in ``rx/``; returns receipts.
+
+        Unlike ``tx/``, ``rx/`` may contain files that do not parse (they
+        can arrive via sneakernet or a lenient carrier, §4.3); those are
+        removed and reported as ``rejected:malformed-envelope``.
+        """
+        receipts = []
+        directory = os.path.join(self.spool.root, "rx")
+        for name in sorted(os.listdir(directory)):
+            if not name.endswith(".rrcp"):
+                continue
+            receipts.append(self._process_path(os.path.join(directory, name), bearer, now))
+        return receipts
+
+    def _process_path(self, path, bearer, now):
+        started = time.monotonic()
+        now = self._time() if now is None else int(now)
+        size = os.path.getsize(path)
+        try:
+            with open(path, "rb") as handle:
+                envelope = parse_envelope(handle.read())
+        except EnvelopeError:
+            os.remove(path)
+            duration_ms = int((time.monotonic() - started) * 1000)
+            envelope = _MalformedEnvelope(os.path.basename(path))
+            self._log(now, envelope, size, duration_ms, bearer, "rejected", "malformed-envelope")
+            return Receipt(
+                envelope, "rejected", reason="malformed-envelope", size=size, duration_ms=duration_ms
+            )
+        status, reason = self._run(envelope, path, now)
+        duration_ms = int((time.monotonic() - started) * 1000)
+        # every terminal state consumes the job from rx/
+        os.remove(path)
+        self._log(now, envelope, size, duration_ms, bearer, status, reason)
+        return Receipt(envelope, status, reason=reason, size=size, duration_ms=duration_ms)
+
+    def _run(self, envelope, path, now):
+        """The pipeline proper; returns ``(status, reason)``."""
+        marker = envelope.sha256() or f"{envelope.fields['src']}-{envelope.id}"
+
+        # 1. Deduplication (§5): replayed jobs get a duplicate ACK if the
+        # sender asked for custody, and are dropped.
+        if self.spool.has_seen(marker):
+            return "duplicate", None
+
+        # 2. Expiration check (§5): past created + ttl the job dies.
+        if envelope.expired(now):
+            return "expired", None
+
+        cmd = envelope.cmd
+        handler = self.handlers.get(cmd)
+        if handler is None:
+            return "rejected", "unknown-cmd"
+
+        try:
+            args = parse_args(envelope.fields.get("args", ""))
+        except ArgumentError:
+            return "rejected", "malformed-args"
+
+        # 3. Dacar authorization (§5): share-scoped commands require a
+        # valid cap token for the exact relation the command needs.
+        if required_relation(cmd) is not None:
+            share = args.get("share")
+            if not share:
+                return "rejected", "malformed-args"
+            try:
+                self.policy.authorize(
+                    cmd,
+                    envelope.fields.get("cap", ""),
+                    bytes.fromhex(envelope.fields["src"]),
+                    share,
+                )
+            except AuthorizationError:
+                return "rejected", "cap-denied"
+
+        # 4. Allowlisted handler execution; handler failures are contained.
+        try:
+            handler(envelope, args)
+        except Exception:  # pylint: disable=broad-except
+            return "rejected", "handler-error"
+
+        # 5. Commit: mark seen so replays are caught.
+        self.spool.mark_seen(marker)
+        return "delivered", None
+
+    def _log(self, now, envelope, size, duration_ms, bearer, status, reason):
+        """Append one audit line to ``state/xferlog`` (§5 accounting)."""
+        status_token = status if not reason else f"{status}:{reason}"
+        line = (
+            f"{now} {envelope.fields['src']} {size} {duration_ms} {bearer} "
+            f"{envelope.grade} {envelope.cmd} {status_token}\n"
+        )
+        with open(os.path.join(self.spool.root, "state", "xferlog"), "a") as handle:
+            handle.write(line)

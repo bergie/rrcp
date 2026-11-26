@@ -15,6 +15,7 @@ from .envelope import (
     parse,
 )
 from .spool import Spool, SpoolError
+from .dispatcher import Dispatcher, Receipt, UnknownCommandError, ArgumentError, parse_args
 from .auth import (
     RELATION_READ,
     RELATION_WRITE,
@@ -44,6 +45,9 @@ __all__ = [
     "parse",
     "Spool",
     "SpoolError",
+    "Dispatcher",
+    "Receipt",
+    "parse_args",
     "SYNC_OBJECT_PREFIX",
     "RELATION_READ",
     "RELATION_WRITE",
