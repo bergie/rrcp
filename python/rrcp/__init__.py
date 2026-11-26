@@ -15,6 +15,18 @@ from .envelope import (
     parse,
 )
 from .spool import Spool, SpoolError
+from .auth import (
+    RELATION_READ,
+    RELATION_WRITE,
+    SYNC_OBJECT_PREFIX,
+    AuthorizationError,
+    ShareAuthority,
+    SharePolicy,
+    decode_cap,
+    encode_cap,
+    required_relation,
+    share_object,
+)
 
 __version__ = "0.1.0"
 
@@ -32,5 +44,15 @@ __all__ = [
     "parse",
     "Spool",
     "SpoolError",
+    "SYNC_OBJECT_PREFIX",
+    "RELATION_READ",
+    "RELATION_WRITE",
+    "AuthorizationError",
+    "ShareAuthority",
+    "SharePolicy",
+    "decode_cap",
+    "encode_cap",
+    "required_relation",
+    "share_object",
     "__version__",
 ]

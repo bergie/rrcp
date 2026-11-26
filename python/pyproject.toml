@@ -22,7 +22,12 @@ classifiers = [
 ]
 # The core protocol is standard-library only. Transport adapters (SPEC.md §4)
 # will add `rns` as the Python Reticulum dependency once implemented.
-dependencies = []
+dependencies = [
+    # Capability tokens in the envelope `cap` field (SPEC.md §3.1, §5) are
+    # signed Dacar operations; receivers verify them offline. Same library
+    # the canonical RRCP authorization flow is specified against.
+    "dacar>=1.6.1",
+]
 
 [project.urls]
 Specification = "https://github.com/bergie/rrcp/blob/main/SPEC.md"
