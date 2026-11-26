@@ -1,0 +1,37 @@
+{
+  "name": "@reticulum/rrcp",
+  "version": "0.1.0",
+  "description": "JavaScript implementation of RRCP, a delay-tolerant store-and-forward spooling and remote execution protocol for Reticulum",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "reticulum",
+    "rns",
+    "spool",
+    "uucp",
+    "nncp",
+    "dtn",
+    "mesh",
+    "offline",
+    "delay-tolerant"
+  ],
+  "license": "CC0-1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bergie/rrcp.git",
+    "directory": "javascript"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

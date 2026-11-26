@@ -1,0 +1,238 @@
+// Spool directory architecture — SPEC.md §2.
+//
+// All state transitions between queue directories use atomic `rename()` on
+// the same filesystem: new jobs are staged under `tmp/` and moved into
+// place with `rename()`, so a crash never exposes a partially written job.
+// `tx/` ordering is plain lexicographical filename order, which the §2.1
+// filename convention turns into priority-then-FIFO.
+
+import { open, mkdir, opendir, readFile, rename, stat, unlink } from 'node:fs/promises'
+import { join } from 'node:path'
+import { parse } from './envelope.js'
+
+const SEEN_RE = /^([0-9a-f]{64}|[0-9a-f]{32}-[0-9a-f]{8})$/
+
+/** A spool directory operation failed. */
+export class SpoolError extends Error {}
+
+/** Spool subdirectories created on init (SPEC.md §2). */
+const DIRECTORIES = ['tmp', 'tx', 'custody', 'rx', 'seen', 'state']
+
+/** Queue directories holding `.rrcp` job files. */
+const QUEUES = ['tx', 'custody', 'rx']
+
+/**
+ * A crash-safe RRCP spool rooted at `root` (SPEC.md §2).
+ *
+ * Directory creation happens lazily on first use; await the `ready`
+ * property if you need the tree to exist before touching files yourself.
+ */
+export class Spool {
+  /** @type {Promise<void>} */
+  #ready
+
+  /** @param {string} root */
+  constructor(root) {
+    this.root = root
+    this.#ready = Promise.all(
+      DIRECTORIES.map((name) => mkdir(join(root, name), { recursive: true })),
+    ).then(() => undefined)
+  }
+
+  /** @returns {Promise<void>} Resolves once the spool tree exists. */
+  get ready() {
+    return this.#ready
+  }
+
+  /**
+   * Stage `envelope` under `tmp/` and atomically move it into `tx/`.
+   * Returns the queued file path. Throws {@link SpoolError} if a job with
+   * the same filename is already queued.
+   *
+   * @param {import('./envelope.js').Envelope} envelope
+   * @returns {Promise<string>}
+   */
+  async enqueue(envelope) {
+    await this.ready
+    const staging = join(this.root, 'tmp', envelope.filename)
+    const destination = join(this.root, 'tx', envelope.filename)
+    if (await exists(destination)) {
+      throw new SpoolError(`job already queued: ${envelope.filename}`)
+    }
+    await writeSynced(staging, envelope.serialize())
+    await rename(staging, destination)
+    await fsyncDir(join(this.root, 'tx'))
+    return destination
+  }
+
+  /**
+   * Return `{ envelope, path }` pairs from `queue`, priority-then-FIFO.
+   * Lexicographical filename order is the spool order (SPEC.md §2.1).
+   *
+   * @param {'tx'|'custody'|'rx'} [queue]
+   * @returns {Promise<Array<{ envelope: import('./envelope.js').Envelope, path: string }>>}
+   */
+  async jobs(queue = 'tx') {
+    if (!QUEUES.includes(queue)) {
+      throw new SpoolError(`not a job queue: ${queue}`)
+    }
+    const directory = join(this.root, queue)
+    const jobs = []
+    const dir = await opendir(directory)
+    for await (const entry of dir) {
+      if (!entry.name.endsWith('.rrcp')) continue
+      const path = join(directory, entry.name)
+      jobs.push({ envelope: parse(await readFile(path)), path })
+    }
+    jobs.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    return jobs
+  }
+
+  /**
+   * Remove expired `tx/` jobs and return them for disposition reports.
+   * A job is expired once `now > created + ttl` (SPEC.md §3.1). The
+   * caller decides whether to emit `REPORT_DELETION` based on each
+   * returned envelope's `report-del` flag.
+   *
+   * @param {number} now
+   * @returns {Promise<import('./envelope.js').Envelope[]>}
+   */
+  async purgeExpired(now) {
+    const expired = []
+    for (const { envelope, path } of await this.jobs('tx')) {
+      if (envelope.expired(now)) {
+        await unlink(path)
+        expired.push(envelope)
+      }
+    }
+    if (expired.length) {
+      await fsyncDir(join(this.root, 'tx'))
+    }
+    return expired
+  }
+
+  /**
+   * Move a transmitted job from `tx/` to `custody/` (SPEC.md §4.2).
+   *
+   * @param {import('./envelope.js').Envelope} envelope
+   * @returns {Promise<string>}
+   */
+  async toCustody(envelope) {
+    await this.ready
+    const source = join(this.root, 'tx', envelope.filename)
+    if (!(await exists(source))) {
+      throw new SpoolError(`no such tx/ job: ${envelope.filename}`)
+    }
+    const destination = join(this.root, 'custody', envelope.filename)
+    await rename(source, destination)
+    await fsyncDir(join(this.root, 'custody'))
+    return destination
+  }
+
+  /**
+   * Copy an unacknowledged `custody/` job back to `tx/` (SPEC.md §4.2).
+   * The custody copy is retained until a CCS `accepted` arrives; if the
+   * job is already queued again, this is a no-op returning the existing
+   * `tx/` path.
+   *
+   * @param {import('./envelope.js').Envelope} envelope
+   * @returns {Promise<string>}
+   */
+  async retryFromCustody(envelope) {
+    await this.ready
+    const source = join(this.root, 'custody', envelope.filename)
+    if (!(await exists(source))) {
+      throw new SpoolError(`no such custody/ job: ${envelope.filename}`)
+    }
+    const data = await readFile(source)
+    const queued = parse(data)
+    const destination = join(this.root, 'tx', queued.filename)
+    if (await exists(destination)) {
+      return destination
+    }
+    const staging = join(this.root, 'tmp', queued.filename)
+    await writeSynced(staging, data)
+    await rename(staging, destination)
+    await fsyncDir(join(this.root, 'tx'))
+    return destination
+  }
+
+  /**
+   * Return true if a replay marker exists in `seen/` (SPEC.md §5).
+   *
+   * @param {string} marker
+   * @returns {Promise<boolean>}
+   */
+  async hasSeen(marker) {
+    validateSeenMarker(marker)
+    return exists(join(this.root, 'seen', marker))
+  }
+
+  /**
+   * Create a zero-byte `seen/` marker for a committed job. `marker` is
+   * the payload `sha256` hex digest, or the alternative `<src>-<id>` form
+   * allowed by SPEC.md §5.
+   *
+   * @param {string} marker
+   * @returns {Promise<string>}
+   */
+  async markSeen(marker) {
+    await this.ready
+    validateSeenMarker(marker)
+    const path = join(this.root, 'seen', marker)
+    const handle = await open(path, 'a')
+    await handle.close()
+    return path
+  }
+}
+
+/**
+ * @param {string} marker
+ */
+function validateSeenMarker(marker) {
+  if (typeof marker !== 'string' || !SEEN_RE.test(marker)) {
+    throw new SpoolError(`malformed seen/ marker: ${JSON.stringify(marker)}`)
+  }
+}
+
+/**
+ * @param {string} path
+ * @returns {Promise<boolean>}
+ */
+async function exists(path) {
+  try {
+    await stat(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * @param {string} path
+ * @param {Uint8Array} data
+ */
+async function writeSynced(path, data) {
+  const handle = await open(path, 'w')
+  try {
+    await handle.writeFile(data)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
+ * @param {string} path
+ */
+async function fsyncDir(path) {
+  const handle = await open(path, 'r').catch(() => null)
+  if (!handle) return
+  try {
+    await handle.sync()
+  } catch {
+    // some platforms do not support fsync on directories
+  } finally {
+    await handle.close()
+  }
+}
