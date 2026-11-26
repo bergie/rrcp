@@ -99,22 +99,27 @@ class Dispatcher:
             return int(self._now())
         return int(self._now)
 
-    def process_rx(self, bearer="-", now=None):
+    def process_rx(self, bearer="-", now=None, sender_hash=None):
         """Process every job currently in ``rx/``; returns receipts.
 
         Unlike ``tx/``, ``rx/`` may contain files that do not parse (they
         can arrive via sneakernet or a lenient carrier, §4.3); those are
         removed and reported as ``rejected:malformed-envelope``.
+        ``sender_hash`` is the link-attested RNS Identity hash of the
+        sender (§4.1 CLAs); sneakernet ingest falls back to the envelope's
+        ``src`` field.
         """
         receipts = []
         directory = os.path.join(self.spool.root, "rx")
         for name in sorted(os.listdir(directory)):
             if not name.endswith(".rrcp"):
                 continue
-            receipts.append(self._process_path(os.path.join(directory, name), bearer, now))
+            receipts.append(
+                self._process_path(os.path.join(directory, name), bearer, now, sender_hash)
+            )
         return receipts
 
-    def _process_path(self, path, bearer, now):
+    def _process_path(self, path, bearer, now, sender_hash=None):
         started = time.monotonic()
         now = self._time() if now is None else int(now)
         size = os.path.getsize(path)
@@ -129,14 +134,14 @@ class Dispatcher:
             return Receipt(
                 envelope, "rejected", reason="malformed-envelope", size=size, duration_ms=duration_ms
             )
-        status, reason = self._run(envelope, path, now)
+        status, reason = self._run(envelope, path, now, sender_hash)
         duration_ms = int((time.monotonic() - started) * 1000)
         # every terminal state consumes the job from rx/
         os.remove(path)
         self._log(now, envelope, size, duration_ms, bearer, status, reason)
         return Receipt(envelope, status, reason=reason, size=size, duration_ms=duration_ms)
 
-    def _run(self, envelope, path, now):
+    def _run(self, envelope, path, now, sender_hash=None):
         """The pipeline proper; returns ``(status, reason)``."""
         marker = envelope.sha256() or f"{envelope.fields['src']}-{envelope.id}"
 
@@ -160,18 +165,20 @@ class Dispatcher:
             return "rejected", "malformed-args"
 
         # 3. Dacar authorization (§5): share-scoped commands require a
-        # valid cap token for the exact relation the command needs.
+        # valid cap token for the exact relation the command needs, granted
+        # to the authenticated sender (link identity when the CLA provides
+        # one, else the envelope src).
         if required_relation(cmd) is not None:
             share = args.get("share")
             if not share:
                 return "rejected", "malformed-args"
+            if sender_hash is None:
+                try:
+                    sender_hash = bytes.fromhex(envelope.fields["src"])
+                except ValueError:
+                    return "rejected", "malformed-args"
             try:
-                self.policy.authorize(
-                    cmd,
-                    envelope.fields.get("cap", ""),
-                    bytes.fromhex(envelope.fields["src"]),
-                    share,
-                )
+                self.policy.authorize(cmd, envelope.fields.get("cap", ""), sender_hash, share)
             except AuthorizationError:
                 return "rejected", "cap-denied"
 

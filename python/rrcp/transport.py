@@ -1,0 +1,252 @@
+"""RNS convergence layer adapter — SPEC.md §4.1.
+
+Separates spool scheduling from link transport over Reticulum's
+Link / Request / Resource primitives:
+
+* **Small control jobs** (<= 380 bytes, e.g. ``sync-manifest``,
+  ``sync-pull``) go over ``link.request("/rrcp/exec", envelope)`` for a
+  single-packet round trip; the peer ingests, dispatches, and answers
+  ``accepted:<id>`` synchronously.
+* **Bulk data jobs** (e.g. ``sync-delta``) travel as RNS Resources, which
+  provide transport encryption, integrity, and their own retry/reassembly;
+  the peer ingests the envelope when the resource concludes.
+* **Opportunistic drain**: on every established link, eligible ``tx/``
+  jobs (grade within the link's ``max_grade``, size within ``max_bytes``)
+  are sent in lexicographical order, skipping expired jobs.
+
+The peer's link identity (attested via ``link.identify``) is passed to
+the dispatcher as the authenticated sender, so Dacar caps are granted
+against RNS Identity hashes — not against the envelope's transport
+``src`` field, which only addresses the transport destination.
+
+Byte-offset resume (§4.1 reactive fragmentation) is deferred: RNS
+Resources already retransmit failed parts internally, so a failed
+transfer restarts cleanly at the envelope level.
+"""
+
+import os
+import threading
+import time
+
+import RNS
+
+from .envelope import EnvelopeError
+from .grades import is_eligible
+
+#: Path registered for small control jobs (§4.1).
+EXEC_PATH = "/rrcp/exec"
+
+#: Jobs up to this size go over link.request() (§4.1).
+SMALL_JOB_BYTES = 380
+
+
+class Transport:
+    """One RNS destination driving a spool (§4.1 primary CLA).
+
+    Server side: announces an ``IN`` destination, accepts links, answers
+    ``/rrcp/exec`` requests, and receives bulk envelopes as Resources —
+    everything is ingested through ``Spool.receive`` and dispatched
+    immediately. Client side: ``connect()`` opens a link to a peer
+    destination hash (learned from its announce) and drains ``tx/``.
+    """
+
+    def __init__(
+        self,
+        identity,
+        spool,
+        dispatcher=None,
+        max_grade="z",
+        max_bytes=None,
+        app_name="rrcp",
+        aspect="transport",
+        now=None,
+    ):
+        self.identity = identity
+        self.spool = spool
+        self.dispatcher = dispatcher
+        self.max_grade = max_grade
+        self.max_bytes = max_bytes
+        self._now = now
+        self.links = []
+        self.events = []  # (kind, detail) tuples for tests and status
+        self._app_name = app_name
+        self._aspect = aspect
+        self.destination = RNS.Destination(
+            identity, RNS.Destination.IN, RNS.Destination.SINGLE, app_name, aspect
+        )
+        self.destination.set_link_established_callback(self._link_established)
+        self.destination.register_request_handler(
+            EXEC_PATH, self._exec_request, allow=RNS.Destination.ALLOW_ALL
+        )
+
+    @property
+    def destination_hash(self):
+        return self.destination.hash
+
+    def announce(self):
+        self.destination.announce()
+
+    def connect(self, destination_hash):
+        """Open a link to a peer announced destination hash (§4.1).
+
+        The peer's identity is recalled from the local announce table and
+        the outbound destination rebuilt with the same app aspects, so its
+        hash matches what the peer announced.
+        """
+        remote_identity = RNS.Identity.recall(bytes(destination_hash))
+        if remote_identity is None:
+            raise ConnectionError(
+                "no announced identity known for " + bytes(destination_hash).hex()
+            )
+        destination = RNS.Destination(
+            remote_identity,
+            RNS.Destination.OUT,
+            RNS.Destination.SINGLE,
+            self._app_name,
+            self._aspect,
+        )
+        link = RNS.Link(destination)
+        link.set_link_established_callback(self._outbound_established)
+        return link
+
+    # -- link lifecycle -------------------------------------------------------
+
+    def _link_established(self, link):
+        self.links.append(link)
+        self.events.append(("link-established", link.get_remote_identity()))
+        link.set_resource_strategy(RNS.Link.ACCEPT_APP)
+        link.set_resource_callback(lambda resource: True)
+        link.set_resource_concluded_callback(self._resource_concluded)
+        self.drain(link)
+
+    def _outbound_established(self, link):
+        self.links.append(link)
+        self.events.append(("link-established", self.identity))
+        link.set_resource_strategy(RNS.Link.ACCEPT_APP)
+        link.set_resource_callback(lambda resource: True)
+        link.set_resource_concluded_callback(self._resource_concluded)
+        # attest our identity so the peer can authorize caps against it
+        link.identify(self.identity)
+        self.drain(link)
+
+    # -- ingest (peer -> us) -----------------------------------------------
+
+    def _exec_request(self, path, data, request_id, link_id, remote_identity, requested_at):
+        """Handle a small control job pushed via ``link.request`` (§4.1)."""
+        sender_hash = remote_identity.hash if remote_identity is not None else None
+        envelope = self._ingest(bytes(data))
+        if envelope is None:
+            return b"rejected:malformed"
+        receipts = self._dispatch(sender_hash)
+        if receipts and receipts[0].status == "delivered":
+            return f"accepted:{envelope.id}".encode()
+        reason = receipts[0].reason if receipts and receipts[0].reason else "pending"
+        return f"rejected:{reason}:{envelope.id}".encode()
+
+    def _resource_concluded(self, resource):
+        if resource.status != RNS.Resource.COMPLETE:
+            self.events.append(("resource-failed", None))
+            return
+        link = getattr(resource, "link", None)
+        sender_hash = None
+        if link is not None:
+            remote = link.get_remote_identity()
+            sender_hash = remote.hash if remote is not None else None
+        data = resource.data
+        # received resources expose either raw bytes or a file object over
+        # the assembled spool file, depending on the RNS version
+        if hasattr(data, "read"):
+            data = data.read()
+        envelope = self._ingest(bytes(data))
+        if envelope is not None:
+            self._dispatch(sender_hash)
+
+    def _ingest(self, data):
+        """Ingest envelope bytes into rx/; returns the envelope or None."""
+        try:
+            envelope = self.spool.receive(data)
+        except EnvelopeError as exc:
+            self.events.append(("malformed", str(exc)))
+            return None
+        self.events.append(("received", envelope.id))
+        return envelope
+
+    def _dispatch(self, sender_hash=None):
+        if self.dispatcher is None:
+            return []
+        return self.dispatcher.process_rx(sender_hash=sender_hash)
+
+    # -- drain (us -> peer) ---------------------------------------------------
+
+    def drain(self, link, timeout=30):
+        """Send eligible ``tx/`` jobs over an established link (§4.1).
+
+        Jobs are scanned in spool order, skipping those above the link's
+        ``max_grade`` or ``max_bytes`` and purging expired ones. Returns
+        the list of job ids sent.
+        """
+        self.spool.purge_expired(self._time())
+        sent = []
+        for envelope, path in self.spool.jobs("tx"):
+            if not is_eligible(envelope.grade, self.max_grade):
+                continue
+            with open(path, "rb") as handle:
+                data = handle.read()
+            if self.max_bytes is not None and len(data) > self.max_bytes:
+                continue
+            if len(data) <= SMALL_JOB_BYTES:
+                ack = self._request_exec(link, data, timeout)
+                if ack is None or not ack.startswith(b"accepted:"):
+                    continue
+            else:
+                if not self._send_resource(link, data, timeout):
+                    continue
+            os.remove(path)
+            sent.append(envelope.id)
+            self.events.append(("sent", envelope.id))
+        return sent
+
+    def _time(self):
+        if self._now is None:
+            return int(time.time())
+        if callable(self._now):
+            return int(self._now())
+        return int(self._now)
+
+    def _request_exec(self, link, data, timeout):
+        """Send a small job over link.request(); returns the response bytes."""
+        done = threading.Event()
+        result = {}
+
+        def response(request_receipt):
+            result["response"] = request_receipt.response
+            done.set()
+
+        def failed(request_receipt):
+            done.set()
+
+        try:
+            link.request(
+                EXEC_PATH,
+                data,
+                response_callback=response,
+                failed_callback=failed,
+                timeout=timeout,
+            )
+        except Exception:  # pylint: disable=broad-except
+            return None
+        done.wait(timeout + 5)
+        response = result.get("response")
+        if isinstance(response, str):
+            return response.encode()
+        return response
+
+    def _send_resource(self, link, data, timeout):
+        """Send a bulk job as an RNS Resource; True when fully delivered."""
+        done = threading.Event()
+        try:
+            resource = RNS.Resource(data, link, callback=lambda r: done.set())
+        except Exception:  # pylint: disable=broad-except
+            return False
+        done.wait(timeout)
+        return resource.status == RNS.Resource.COMPLETE

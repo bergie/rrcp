@@ -21,12 +21,15 @@ classifiers = [
     "Topic :: System :: Networking",
 ]
 # The core protocol is standard-library only. Transport adapters (SPEC.md §4)
-# will add `rns` as the Python Reticulum dependency once implemented.
+# use `rns`, the canonical Python Reticulum implementation; authorization
+# uses the canonical Dacar library.
 dependencies = [
     # Capability tokens in the envelope `cap` field (SPEC.md §3.1, §5) are
     # signed Dacar operations; receivers verify them offline. Same library
     # the canonical RRCP authorization flow is specified against.
     "dacar>=1.6.1",
+    # §4.1 primary convergence layer: RNS Link / Request / Resource.
+    "rns>=1.0.0",
 ]
 
 [project.urls]
