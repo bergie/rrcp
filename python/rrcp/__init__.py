@@ -1,0 +1,36 @@
+"""Python implementation of the Reticulum-to-Reticulum Copy (RRCP) protocol.
+
+Reference implementation of ``SPEC.md``. The Python package is canonical;
+the JavaScript and C++ ports must stay interoperable with it.
+"""
+
+from .grades import STANDARD_GRADES, grade_key, is_eligible, is_valid_grade
+from .envelope import (
+    FIELD_ORDER,
+    KNOWN_FLAGS,
+    PROTOCOL_VERSION,
+    REQUIRED_FIELDS,
+    Envelope,
+    EnvelopeError,
+    parse,
+)
+from .spool import Spool, SpoolError
+
+__version__ = "0.1.0"
+
+__all__ = [
+    "STANDARD_GRADES",
+    "grade_key",
+    "is_eligible",
+    "is_valid_grade",
+    "FIELD_ORDER",
+    "KNOWN_FLAGS",
+    "PROTOCOL_VERSION",
+    "REQUIRED_FIELDS",
+    "Envelope",
+    "EnvelopeError",
+    "parse",
+    "Spool",
+    "SpoolError",
+    "__version__",
+]

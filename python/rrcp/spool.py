@@ -1,0 +1,160 @@
+"""Spool directory architecture — SPEC.md §2.
+
+All state transitions between queue directories use atomic ``rename()`` on
+the same filesystem: new jobs are staged under ``tmp/`` and moved into
+place with ``os.replace()``, so a crash never exposes a partially written
+job. ``tx/`` ordering is plain lexicographical filename order, which the
+§2.1 filename convention turns into priority-then-FIFO.
+"""
+
+import os
+import re
+
+from .envelope import parse
+
+_SEEN_RE = re.compile(r"^[0-9a-f]{64}$|^[0-9a-f]{32}-[0-9a-f]{8}$")
+
+
+class SpoolError(Exception):
+    """A spool directory operation failed."""
+
+
+class Spool:
+    """A crash-safe RRCP spool rooted at *root* (SPEC.md §2)."""
+
+    DIRECTORIES = ("tmp", "tx", "custody", "rx", "seen", "state")
+    QUEUES = ("tx", "custody", "rx")
+
+    def __init__(self, root):
+        self.root = os.path.abspath(root)
+        for name in self.DIRECTORIES:
+            os.makedirs(os.path.join(self.root, name), exist_ok=True)
+
+    def _dir(self, name):
+        if name not in self.DIRECTORIES:
+            raise SpoolError(f"unknown spool directory: {name}")
+        return os.path.join(self.root, name)
+
+    def enqueue(self, envelope):
+        """Stage *envelope* under ``tmp/`` and atomically move it into ``tx/``.
+
+        Returns the queued file path. Raises :class:`SpoolError` if a job
+        with the same filename is already queued.
+        """
+        staging = os.path.join(self._dir("tmp"), envelope.filename)
+        destination = os.path.join(self._dir("tx"), envelope.filename)
+        if os.path.exists(destination):
+            raise SpoolError(f"job already queued: {envelope.filename}")
+        _write_sync(staging, envelope.serialize())
+        os.replace(staging, destination)
+        _fsync_dir(self._dir("tx"))
+        return destination
+
+    def jobs(self, queue="tx"):
+        """Return ``(envelope, path)`` pairs from *queue*, priority-then-FIFO.
+
+        Lexicographical filename order is the spool order (SPEC.md §2.1).
+        Raises :class:`EnvelopeError` if a queued file is corrupt; a spool
+        should never contain partial files thanks to atomic renames.
+        """
+        if queue not in self.QUEUES:
+            raise SpoolError(f"not a job queue: {queue}")
+        directory = self._dir(queue)
+        jobs = []
+        for name in sorted(os.listdir(directory)):
+            if not name.endswith(".rrcp"):
+                continue
+            path = os.path.join(directory, name)
+            with open(path, "rb") as handle:
+                jobs.append((parse(handle.read()), path))
+        return jobs
+
+    def purge_expired(self, now):
+        """Remove expired ``tx/`` jobs and return them for disposition reports.
+
+        A job is expired once ``now > created + ttl`` (SPEC.md §3.1). The
+        caller decides whether to emit ``REPORT_DELETION`` based on the
+        returned envelopes' ``report-del`` flag.
+        """
+        expired = []
+        for envelope, path in self.jobs("tx"):
+            if envelope.expired(now):
+                os.remove(path)
+                expired.append(envelope)
+        if expired:
+            _fsync_dir(self._dir("tx"))
+        return expired
+
+    def to_custody(self, envelope):
+        """Move a transmitted job from ``tx/`` to ``custody/`` (SPEC.md §4.2)."""
+        source = os.path.join(self._dir("tx"), envelope.filename)
+        if not os.path.exists(source):
+            raise SpoolError(f"no such tx/ job: {envelope.filename}")
+        destination = os.path.join(self._dir("custody"), envelope.filename)
+        os.replace(source, destination)
+        _fsync_dir(self._dir("custody"))
+        return destination
+
+    def retry_from_custody(self, envelope):
+        """Copy an unacknowledged ``custody/`` job back to ``tx/`` (SPEC.md §4.2).
+
+        The custody copy is retained until a CCS ``accepted`` arrives; if
+        the job is already queued again, this is a no-op returning the
+        existing ``tx/`` path.
+        """
+        source = os.path.join(self._dir("custody"), envelope.filename)
+        if not os.path.exists(source):
+            raise SpoolError(f"no such custody/ job: {envelope.filename}")
+        with open(source, "rb") as handle:
+            data = handle.read()
+        envelope = parse(data)
+        destination = os.path.join(self._dir("tx"), envelope.filename)
+        if os.path.exists(destination):
+            return destination
+        staging = os.path.join(self._dir("tmp"), envelope.filename)
+        _write_sync(staging, data)
+        os.replace(staging, destination)
+        _fsync_dir(self._dir("tx"))
+        return destination
+
+    def has_seen(self, marker):
+        """Return True if a replay marker exists in ``seen/`` (SPEC.md §5)."""
+        _validate_seen_marker(marker)
+        return os.path.exists(os.path.join(self._dir("seen"), marker))
+
+    def mark_seen(self, marker):
+        """Create a zero-byte ``seen/`` marker for a committed job.
+
+        *marker* is the payload ``sha256`` hex digest, or the alternative
+        ``<src>-<id>`` form allowed by SPEC.md §5.
+        """
+        _validate_seen_marker(marker)
+        path = os.path.join(self._dir("seen"), marker)
+        with open(path, "ab"):
+            pass
+        return path
+
+
+def _validate_seen_marker(marker):
+    if not isinstance(marker, str) or not _SEEN_RE.match(marker):
+        raise SpoolError(f"malformed seen/ marker: {marker!r}")
+
+
+def _write_sync(path, data):
+    with open(path, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def _fsync_dir(path):
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
