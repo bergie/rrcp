@@ -7,3 +7,4 @@
 - Makefile test runner and GitHub Actions workflow running `make install && make test` across both implementations.
 - Dacar-backed capability enforcement (§3.1, §5): share scopes as Dacar objects (`rrcp:sync:<share>`) with `read`/`write` relations, base64url signed-operation cap tokens, receiver-side offline verification against a keyring plus replicated CRDT policy state, and LWW revocation that beats replayed grants.
 - Share index and version vectors (§6.1): ndb `sync-<share>.ndb` parse/serialize with sorted per-file entries, three-way version-vector comparison (newer / older / incomparable-conflict), local edit bumping, tombstones with 42-day garbage collection, and path traversal guards.
+- sync-delta packed batch codec (§6.2 verb 3): rnews-style `#! rncp-file <len>` / `#! rncp-del` stream writer and single-pass streaming reader with exact byte framing (no escaping or Base64), per-file SHA-256 verification, and §8 path traversal guards on both directions.
