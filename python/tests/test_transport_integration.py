@@ -146,7 +146,8 @@ class TransportIntegrationTests(unittest.TestCase):
                 _await(lambda: os.path.exists(ready_file), timeout=45),
                 "peer node never signalled readiness",
             )
-            peer_hash = bytes.fromhex(open(ready_file).read())
+            # ready file: `<transport destination hash> <identity hash>`
+            peer_hash = bytes.fromhex(open(ready_file).read().split()[0])
 
             # -- node A provisioning --------------------------------------
             RNS.Reticulum(cfg_a)

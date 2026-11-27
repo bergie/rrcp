@@ -8,6 +8,7 @@ against its local share. Progress is reported via files so the parent can
 assert on outcomes without IPC.
 """
 
+import os
 import sys
 import time
 
@@ -34,6 +35,8 @@ def main():
     ) = sys.argv[1:10]
 
     RNS.Reticulum(cfg_dir)
+    if not os.path.exists(identity_file):
+        RNS.Identity().to_file(identity_file)
     identity = RNS.Identity.from_file(identity_file)
     spool = Spool(spool_root)
 
@@ -70,7 +73,7 @@ def main():
     )
     transport = Transport(identity, spool, dispatcher)
     with open(ready_file, "w") as handle:
-        handle.write(transport.destination_hash.hex())
+        handle.write(f"{transport.destination_hash.hex()} {identity.hash.hex()}")
 
     # Announce periodically: announces are only propagated to interfaces
     # connected at announce time, and the test peer may start later.

@@ -1,0 +1,289 @@
+// RNS convergence layer adapter — SPEC.md §4.1.
+//
+// Canonical implementation: python/rrcp/transport.py, ported onto
+// reticulum-js (@reticulum/core Link/Request/Resource + @reticulum/node
+// TCP interfaces). Small control jobs (<= 380 bytes) round-trip through
+// `/rrcp/exec` request handlers; bulk envelopes travel as Resources;
+// tx/ drains opportunistically in spool order filtered by the link's
+// max_grade/max_bytes policy. Outbound links attest their identity so
+// the receiving dispatcher authorizes Dacar caps against the
+// link-attested RNS Identity hash.
+//
+// Byte-offset resume (§4.1 reactive fragmentation) is deferred: reticulum-js
+// Resources retransmit failed parts internally, mirroring the Python side.
+
+import { Destination, DestType, Link, Resource } from '@reticulum/core'
+import { isEligible } from './grades.js'
+import { EnvelopeError } from './envelope.js'
+
+const DECODER = new TextDecoder()
+const ENCODER = new TextEncoder()
+
+/** Path registered for small control jobs (§4.1). */
+export const EXEC_PATH = '/rrcp/exec'
+
+/** Jobs up to this size go over link.request() (§4.1). */
+export const SMALL_JOB_BYTES = 380
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * One RNS destination driving a spool (§4.1 primary CLA). Destination
+ * creation is asynchronous — construct via {@link Transport.create}.
+ */
+export class Transport {
+  /**
+   * @param {Object} options
+   * @param {import('@reticulum/core').Identity} options.identity
+   * @param {import('./spool.js').Spool} options.spool
+   * @param {import('./dispatcher.js').Dispatcher|null} [options.dispatcher]
+   * @param {import('@reticulum/core').Reticulum} options.rns a booted Reticulum
+   * @param {string} [options.maxGrade] lowest-priority grade the link accepts
+   * @param {number|null} [options.maxBytes]
+   * @param {string} [options.appName]
+   * @param {string} [options.aspect]
+   * @param {number|(() => number)} [options.now]
+   * @returns {Promise<Transport>}
+   */
+  static async create({
+    identity,
+    spool,
+    dispatcher = null,
+    maxGrade = 'z',
+    maxBytes = null,
+    appName = 'rrcp',
+    aspect = 'transport',
+    now,
+    rns,
+  }) {
+    const transport = new Transport(identity, spool, dispatcher, maxGrade, maxBytes, now)
+    transport._name = [appName, aspect].join('.')
+    transport.rns = rns
+    transport.destination = await Destination.IN(transport._name, DestType.SINGLE, identity, rns)
+    rns.transport.bindLocalDestination(transport.destination)
+    rns.registerDestination(transport.destination)
+    transport.destination.addEventListener('link_request', async (/** @type {any} */ event) => {
+      try {
+        const link = await transport.destination.acceptLink(event.detail.packet)
+        transport._setupLink(link)
+      } catch {
+        // a failed handshake tears itself down; never fatal to the server
+      }
+    })
+    await transport.destination.registerRequestHandler(EXEC_PATH, {
+      responseGenerator: (_path, data) => transport._execRequest(data),
+    })
+    await transport.announce()
+    return transport
+  }
+
+  /** @private */
+  constructor(identity, spool, dispatcher, maxGrade, maxBytes, now) {
+    this.identity = identity
+    this.spool = spool
+    this.dispatcher = dispatcher
+    this.maxGrade = maxGrade
+    this.maxBytes = maxBytes
+    this._now = now
+    this.links = []
+    this.events = [] // [kind, detail] tuples for tests and status
+  }
+
+  /** @returns {Uint8Array} The 16-byte destination hash. */
+  get destinationHash() {
+    return this.destination.destinationHash
+  }
+
+  /** (Re)announce so peers can resolve a path. @returns {Promise<void>} */
+  async announce() {
+    await this.destination.announce()
+  }
+
+  /** @returns {number} */
+  _time() {
+    if (this._now === null || this._now === undefined) return Math.trunc(Date.now() / 1000)
+    if (typeof this._now === 'function') return Math.trunc(this._now())
+    return Math.trunc(this._now)
+  }
+
+  /**
+   * Open a link to a peer announced destination (§4.1). The peer's
+   * identity is recalled from the local announce table and the outbound
+   * destination rebuilt with the same app name/aspect.
+   *
+   * @param {Uint8Array} peerIdentityHash the peer's 16-byte identity hash
+   * @param {{ timeoutMs?: number }} [options]
+   * @returns {Promise<any>} the active link
+   */
+  async connect(peerIdentityHash, { timeoutMs = 30000 } = {}) {
+    const remoteIdentity = await this.rns.transport.recallIdentity(peerIdentityHash)
+    if (!remoteIdentity) {
+      throw new Error('no announced identity known for ' + bytesToHex(peerIdentityHash))
+    }
+    const destination = await Destination.OUT(this._name, DestType.SINGLE, remoteIdentity, this.rns)
+    const hash = destination.destinationHash
+    if (!this.rns.transport.hasPath?.(hash)) {
+      await this.rns.transport.requestPath?.(hash).catch(() => {})
+      const deadline = Date.now() + timeoutMs
+      while (Date.now() < deadline && !this.rns.transport.hasPath?.(hash)) {
+        await sleep(200)
+      }
+    }
+    const link = await Link.initiate(destination, destination.interfaceLayer.transport)
+    await link.whenActive(timeoutMs)
+    await link.identify(this.identity)
+    this._setupLink(link)
+    return link
+  }
+
+  /**
+   * @private @param {any} link
+   */
+  _setupLink(link) {
+    this.links.push(link)
+    this.events.push(['link-established', link.remoteIdentity?.identityHash ?? null])
+    link.addEventListener('resource', async (/** @type {any} */ event) => {
+      const { resource } = event.detail
+      try {
+        await resource.whenComplete()
+        await this._ingestResource(resource, link)
+      } catch {
+        this.events.push(['resource-failed', null])
+      }
+    })
+    // opportunistic drain over this link, in both directions (§4.1)
+    this.drain(link).catch(() => {})
+  }
+
+  /** @private @param {any} link @returns {Uint8Array|null} */
+  _senderHash(link) {
+    return link?.remoteIdentity?.identityHash ?? null
+  }
+
+  /**
+   * @private @param {Uint8Array} data
+   * @returns {Promise<any|null>}
+   */
+  async _ingest(data) {
+    try {
+      const envelope = await this.spool.receive(data)
+      this.events.push(['received', envelope.id])
+      return envelope
+    } catch (error) {
+      if (!(error instanceof EnvelopeError)) throw error
+      this.events.push(['malformed', String(error)])
+      return null
+    }
+  }
+
+  /**
+   * @private @param {Uint8Array|null} senderHash
+   * @returns {Promise<import('./dispatcher.js').Receipt[]>}
+   */
+  _dispatch(senderHash) {
+    if (!this.dispatcher) return Promise.resolve([])
+    return this.dispatcher.processRx({ senderHash })
+  }
+
+  /**
+   * Handle a small control job pushed via link.request (§4.1).
+   *
+   * @private @param {Uint8Array} data
+   * @returns {Promise<Uint8Array>}
+   */
+  async _execRequest(data) {
+    const senderHash = this._senderHash(this.links.at(-1))
+    const envelope = await this._ingest(data)
+    if (envelope === null) {
+      return ENCODER.encode('rejected:malformed')
+    }
+    const receipts = await this._dispatch(senderHash)
+    if (receipts.length && receipts[0].status === 'delivered') {
+      return ENCODER.encode(`accepted:${envelope.id}`)
+    }
+    const reason = receipts.length && receipts[0].reason ? receipts[0].reason : 'pending'
+    return ENCODER.encode(`rejected:${reason}:${envelope.id}`)
+  }
+
+  /**
+   * @private @param {any} resource @param {any} link
+   */
+  async _ingestResource(resource, link) {
+    const senderHash = this._senderHash(link)
+    const envelope = await this._ingest(resource.data)
+    if (envelope !== null) {
+      await this._dispatch(senderHash)
+    }
+  }
+
+  /**
+   * Send eligible tx/ jobs over an established link (§4.1). Returns the
+   * list of job ids sent.
+   *
+   * @param {any} link
+   * @param {{ timeoutMs?: number }} [options]
+   * @returns {Promise<string[]>}
+   */
+  async drain(link, { timeoutMs = 30000 } = {}) {
+    await this.spool.purgeExpired(this._time())
+    /** @type {string[]} */
+    const sent = []
+    for (const { envelope, path } of await this.spool.jobs('tx')) {
+      if (!isEligible(envelope.grade, this.maxGrade)) continue
+      const data = await this.spool.fs.readFile(path)
+      if (this.maxBytes !== null && data.length > this.maxBytes) continue
+      let delivered = false
+      if (data.length <= SMALL_JOB_BYTES) {
+        delivered = await this._requestExec(link, data, timeoutMs)
+      } else {
+        delivered = await this._sendResource(link, data)
+      }
+      if (!delivered) continue
+      await this.spool.fs.unlink(path)
+      sent.push(envelope.id)
+      this.events.push(['sent', envelope.id])
+    }
+    return sent
+  }
+
+  /**
+   * @private @param {any} link @param {Uint8Array} data @param {number} timeoutMs
+   * @returns {Promise<boolean>}
+   */
+  async _requestExec(link, data, timeoutMs) {
+    try {
+      const response = await link.request(EXEC_PATH, data, { timeout: timeoutMs })
+      const text = response instanceof Uint8Array ? DECODER.decode(response) : String(response ?? '')
+      return text.startsWith('accepted:')
+    } catch {
+      return false // inactive link / send failure / timeout
+    }
+  }
+
+  /**
+   * @private @param {any} link @param {Uint8Array} data
+   * @returns {Promise<boolean>}
+   */
+  async _sendResource(link, data) {
+    try {
+      const resource = new Resource({ link, data })
+      await resource.advertise()
+      await resource.whenComplete()
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
+/**
+ * @param {Uint8Array} bytes
+ * @returns {string}
+ */
+function bytesToHex(bytes) {
+  let hex = ''
+  for (const byte of bytes) hex += byte.toString(16).padStart(2, '0')
+  return hex
+}
