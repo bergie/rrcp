@@ -18,7 +18,7 @@
  * @property {(path: string) => Promise<string[]>} readdir
  * @property {(path: string) => Promise<Uint8Array>} readFile
  * @property {(path: string, data: Uint8Array) => Promise<void>} writeFile
- * @property {(path: string) => Promise<{ isDirectory(): boolean, size: number }>} stat
+ * @property {(path: string) => Promise<{ isDirectory(): boolean, size: number, mtimeMs?: number }>} stat
  * @property {(path: string) => Promise<void>} unlink
  * @property {(from: string, to: string) => Promise<void>} rename
  * @property {(path: string) => Promise<void>} [sync]
