@@ -15,3 +15,5 @@ export {
   parse,
 } from './envelope.js'
 export { Spool, SpoolError } from './spool.js'
+export { sha256Hex } from './sha256.js'
+export { nodeFs } from './fs/node.js'

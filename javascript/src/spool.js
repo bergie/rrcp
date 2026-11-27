@@ -5,9 +5,12 @@
 // place with `rename()`, so a crash never exposes a partially written job.
 // `tx/` ordering is plain lexicographical filename order, which the §2.1
 // filename convention turns into priority-then-FIFO.
+//
+// Filesystem access goes through the injectable FS contract
+// (`src/fs/node.js`) so the spool also runs in browsers.
 
-import { open, mkdir, opendir, readFile, rename, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { nodeFs } from './fs/node.js'
 import { parse } from './envelope.js'
 
 const SEEN_RE = /^([0-9a-f]{64}|[0-9a-f]{32}-[0-9a-f]{8})$/
@@ -31,11 +34,15 @@ export class Spool {
   /** @type {Promise<void>} */
   #ready
 
-  /** @param {string} root */
-  constructor(root) {
+  /**
+   * @param {string} root
+   * @param {import('./fs/node.js').FS} [fs]
+   */
+  constructor(root, fs = nodeFs) {
     this.root = root
+    this.fs = fs
     this.#ready = Promise.all(
-      DIRECTORIES.map((name) => mkdir(join(root, name), { recursive: true })),
+      DIRECTORIES.map((name) => fs.mkdir(join(root, name), { recursive: true })),
     ).then(() => undefined)
   }
 
@@ -56,12 +63,12 @@ export class Spool {
     await this.ready
     const staging = join(this.root, 'tmp', envelope.filename)
     const destination = join(this.root, 'tx', envelope.filename)
-    if (await exists(destination)) {
+    if (await exists(this.fs, destination)) {
       throw new SpoolError(`job already queued: ${envelope.filename}`)
     }
-    await writeSynced(staging, envelope.serialize())
-    await rename(staging, destination)
-    await fsyncDir(join(this.root, 'tx'))
+    await this.writeSynced(staging, envelope.serialize())
+    await this.fs.rename(staging, destination)
+    await this.syncDir('tx')
     return destination
   }
 
@@ -78,13 +85,11 @@ export class Spool {
     }
     const directory = join(this.root, queue)
     const jobs = []
-    const dir = await opendir(directory)
-    for await (const entry of dir) {
-      if (!entry.name.endsWith('.rrcp')) continue
-      const path = join(directory, entry.name)
-      jobs.push({ envelope: parse(await readFile(path)), path })
+    for (const name of (await this.fs.readdir(directory)).slice().sort()) {
+      if (!name.endsWith('.rrcp')) continue
+      const path = join(directory, name)
+      jobs.push({ envelope: parse(await this.fs.readFile(path)), path })
     }
-    jobs.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
     return jobs
   }
 
@@ -101,14 +106,33 @@ export class Spool {
     const expired = []
     for (const { envelope, path } of await this.jobs('tx')) {
       if (envelope.expired(now)) {
-        await unlink(path)
+        await this.fs.unlink(path)
         expired.push(envelope)
       }
     }
     if (expired.length) {
-      await fsyncDir(join(this.root, 'tx'))
+      await this.syncDir('tx')
     }
     return expired
+  }
+
+  /**
+   * Parse inbound envelope bytes and atomically move them into `rx/`
+   * (§4.1, §4.3 ingest). Duplicate deliveries overwrite in `rx/` —
+   * replay protection happens at dispatch time against `seen/` (§5).
+   *
+   * @param {Uint8Array} data
+   * @returns {Promise<import('./envelope.js').Envelope>}
+   */
+  async receive(data) {
+    const envelope = parse(data)
+    await this.ready
+    const staging = join(this.root, 'tmp', envelope.filename)
+    await this.writeSynced(staging, data)
+    const destination = join(this.root, 'rx', envelope.filename)
+    await this.fs.rename(staging, destination)
+    await this.syncDir('rx')
+    return envelope
   }
 
   /**
@@ -120,12 +144,12 @@ export class Spool {
   async toCustody(envelope) {
     await this.ready
     const source = join(this.root, 'tx', envelope.filename)
-    if (!(await exists(source))) {
+    if (!(await exists(this.fs, source))) {
       throw new SpoolError(`no such tx/ job: ${envelope.filename}`)
     }
     const destination = join(this.root, 'custody', envelope.filename)
-    await rename(source, destination)
-    await fsyncDir(join(this.root, 'custody'))
+    await this.fs.rename(source, destination)
+    await this.syncDir('custody')
     return destination
   }
 
@@ -141,19 +165,19 @@ export class Spool {
   async retryFromCustody(envelope) {
     await this.ready
     const source = join(this.root, 'custody', envelope.filename)
-    if (!(await exists(source))) {
+    if (!(await exists(this.fs, source))) {
       throw new SpoolError(`no such custody/ job: ${envelope.filename}`)
     }
-    const data = await readFile(source)
+    const data = await this.fs.readFile(source)
     const queued = parse(data)
     const destination = join(this.root, 'tx', queued.filename)
-    if (await exists(destination)) {
+    if (await exists(this.fs, destination)) {
       return destination
     }
     const staging = join(this.root, 'tmp', queued.filename)
-    await writeSynced(staging, data)
-    await rename(staging, destination)
-    await fsyncDir(join(this.root, 'tx'))
+    await this.writeSynced(staging, data)
+    await this.fs.rename(staging, destination)
+    await this.syncDir('tx')
     return destination
   }
 
@@ -165,7 +189,7 @@ export class Spool {
    */
   async hasSeen(marker) {
     validateSeenMarker(marker)
-    return exists(join(this.root, 'seen', marker))
+    return exists(this.fs, join(this.root, 'seen', marker))
   }
 
   /**
@@ -180,9 +204,30 @@ export class Spool {
     await this.ready
     validateSeenMarker(marker)
     const path = join(this.root, 'seen', marker)
-    const handle = await open(path, 'a')
-    await handle.close()
+    await this.fs.writeFile(path, new Uint8Array(0))
     return path
+  }
+
+  /**
+   * @param {string} path
+   * @param {Uint8Array} data
+   */
+  async writeSynced(path, data) {
+    await this.fs.writeFile(path, data)
+    if (this.fs.sync) {
+      await this.fs.sync(path)
+    }
+  }
+
+  /**
+   * Best-effort durability barrier on a queue directory.
+   *
+   * @param {string} name
+   */
+  async syncDir(name) {
+    if (this.fs.sync) {
+      await this.fs.sync(join(this.root, name)).catch(() => {})
+    }
   }
 }
 
@@ -196,43 +241,15 @@ function validateSeenMarker(marker) {
 }
 
 /**
+ * @param {import('./fs/node.js').FS} fs
  * @param {string} path
  * @returns {Promise<boolean>}
  */
-async function exists(path) {
+async function exists(fs, path) {
   try {
-    await stat(path)
+    await fs.stat(path)
     return true
   } catch {
     return false
-  }
-}
-
-/**
- * @param {string} path
- * @param {Uint8Array} data
- */
-async function writeSynced(path, data) {
-  const handle = await open(path, 'w')
-  try {
-    await handle.writeFile(data)
-    await handle.sync()
-  } finally {
-    await handle.close()
-  }
-}
-
-/**
- * @param {string} path
- */
-async function fsyncDir(path) {
-  const handle = await open(path, 'r').catch(() => null)
-  if (!handle) return
-  try {
-    await handle.sync()
-  } catch {
-    // some platforms do not support fsync on directories
-  } finally {
-    await handle.close()
   }
 }
