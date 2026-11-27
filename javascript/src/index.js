@@ -17,3 +17,16 @@ export {
 export { Spool, SpoolError } from './spool.js'
 export { sha256Hex } from './sha256.js'
 export { nodeFs } from './fs/node.js'
+export {
+  SYNC_OBJECT_PREFIX,
+  RELATION_READ,
+  RELATION_WRITE,
+  AuthorizationError,
+  ShareAuthority,
+  SharePolicy,
+  decodeCap,
+  encodeCap,
+  requiredRelation,
+  shareObject,
+} from './auth.js'
+export { Dispatcher, Receipt, ArgumentError, UnknownCommandError, parseArgs } from './dispatcher.js'

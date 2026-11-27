@@ -1,0 +1,274 @@
+// Execution dispatcher — SPEC.md §5.
+//
+// Canonical implementation: python/rrcp/dispatcher.py. When a job lands
+// in `rx/` the pipeline runs: dedup against `seen/`, expiration, Dacar
+// authorization of the `cap` token, allowlisted handler execution,
+// commit, and `xferlog` accounting. Only explicitly registered handlers
+// run, and share-scoped commands are rejected without a valid
+// capability for the authenticated sender.
+
+import { joinPath } from './paths.js'
+import { AuthorizationError, requiredRelation } from './auth.js'
+import { EnvelopeError, parse as parseEnvelope } from './envelope.js'
+
+/** Envelope `args` are malformed. */
+export class ArgumentError extends Error {}
+
+/** No allowlisted handler exists for the command. */
+export class UnknownCommandError extends Error {}
+
+/**
+ * @param {string} value
+ * @returns {Record<string, string>}
+ */
+export function parseArgs(value) {
+  /** @type {Record<string, string>} */
+  const args = {}
+  for (const token of (value || '').split(' ')) {
+    if (!token) continue
+    const eq = token.indexOf('=')
+    const key = token.slice(0, eq)
+    if (eq <= 0 || !key || key in args) {
+      throw new ArgumentError(`malformed args token: ${JSON.stringify(token)}`)
+    }
+    args[key] = token.slice(eq + 1)
+  }
+  return args
+}
+
+/**
+ * Outcome of processing one `rx/` job. Convergence layers turn receipts
+ * into Compressed Custody Signals and disposition reports (§4.2, §3.1).
+ */
+export class Receipt {
+  /**
+   * @param {Record<string, any>} envelope
+   * @param {string} status delivered|duplicate|expired|rejected
+   * @param {{ reason?: string, size?: number, durationMs?: number }} [detail]
+   */
+  constructor(envelope, status, { reason, size = 0, durationMs = 0 } = {}) {
+    this.id = envelope.id
+    this.src = envelope.fields.src
+    this.cmd = envelope.cmd
+    this.grade = envelope.grade
+    this.status = status
+    this.reason = reason
+    this.size = size
+    this.durationMs = durationMs
+    this.custody = envelope.hasFlag('custody')
+    this.reportDelivery = envelope.hasFlag('report-deliv')
+    this.reportDeletion = envelope.hasFlag('report-del')
+  }
+
+  toString() {
+    const detail = this.reason ? ` (${this.reason})` : ''
+    return `<Receipt ${this.id} ${this.status}${detail}>`
+  }
+}
+
+/** Placeholder for an rx/ file that does not parse (§4.3 ingest junk). */
+class MalformedEnvelope {
+  /** @param {string} name */
+  constructor(name) {
+    this.id = name.endsWith('.rrcp') ? name.slice(0, -'.rrcp'.length) : name
+    this.fields = { src: '-' }
+    this.cmd = '-'
+    this.grade = '-'
+  }
+
+  /** @returns {boolean} */
+  hasFlag() {
+    return false
+  }
+
+  /** @returns {string} */
+  sha256() {
+    return ''
+  }
+}
+
+/** Consumes `rx/` jobs through the §5 pipeline. */
+export class Dispatcher {
+  /**
+   * @param {import('./spool.js').Spool} spool
+   * @param {import('./auth.js').SharePolicy} policy mandatory — there is
+   *        no unauthenticated dispatch path
+   * @param {Record<string, (envelope: any, args: Record<string, string>) => Promise<void>|void>} handlers
+   *        the allowlist
+   * @param {number|(() => number)} [now]
+   */
+  constructor(spool, policy, handlers, now) {
+    this.spool = spool
+    this.policy = policy
+    this.handlers = { ...handlers }
+    this._now = now
+  }
+
+  /** @returns {number} */
+  _time() {
+    if (this._now === null || this._now === undefined) return Math.trunc(Date.now() / 1000)
+    if (typeof this._now === 'function') return Math.trunc(this._now())
+    return Math.trunc(this._now)
+  }
+
+  /**
+   * Process every job currently in `rx/`; returns receipts. Unlike `tx/`,
+   * `rx/` may contain files that do not parse (sneakernet ingest, §4.3);
+   * those are removed and reported as `rejected:malformed-envelope`.
+   * `senderHash` is the link-attested RNS Identity hash of the sender
+   * (§4.1 CLAs); sneakernet ingest falls back to the envelope `src`.
+   *
+   * @param {{ bearer?: string, now?: number, senderHash?: Uint8Array|null }} [options]
+   * @returns {Promise<Receipt[]>}
+   */
+  async processRx({ bearer = '-', now, senderHash = null } = {}) {
+    const receipts = []
+    const directory = joinPath(this.spool.root, 'rx')
+    const names = (await this.spool.fs.readdir(directory)).slice().sort()
+    for (const name of names) {
+      if (!name.endsWith('.rrcp')) continue
+      receipts.push(await this._processPath(joinPath(directory, name), bearer, now, senderHash))
+    }
+    return receipts
+  }
+
+  /**
+   * @param {string} path
+   * @param {string} bearer
+   * @param {number|undefined} now
+   * @param {Uint8Array|null} senderHash
+   * @returns {Promise<Receipt>}
+   */
+  async _processPath(path, bearer, now, senderHash) {
+    const started = Date.now()
+    const resolvedNow = now === undefined ? this._time() : Math.trunc(now)
+    const size = (await this.spool.fs.stat(path)).size
+    /** @type {any} */
+    let envelope
+    try {
+      envelope = parseEnvelope(await this.spool.fs.readFile(path))
+    } catch (error) {
+      if (!(error instanceof EnvelopeError)) throw error
+      await this.spool.fs.unlink(path)
+      const durationMs = Date.now() - started
+      envelope = new MalformedEnvelope(path.split('/').pop() || path)
+      await this._log(resolvedNow, envelope, size, durationMs, bearer, 'rejected', 'malformed-envelope')
+      return new Receipt(envelope, 'rejected', { reason: 'malformed-envelope', size, durationMs })
+    }
+    const { status, reason } = await this._run(envelope, path, resolvedNow, senderHash)
+    const durationMs = Date.now() - started
+    // every terminal state consumes the job from rx/
+    await this.spool.fs.unlink(path)
+    await this._log(resolvedNow, envelope, size, durationMs, bearer, status, reason)
+    return new Receipt(envelope, status, { reason, size, durationMs })
+  }
+
+  /**
+   * The pipeline proper.
+   *
+   * @param {any} envelope
+   * @param {string} path
+   * @param {number} now
+   * @param {Uint8Array|null} senderHash
+   * @returns {Promise<{ status: string, reason?: string }>}
+   */
+  async _run(envelope, path, now, senderHash) {
+    const marker = envelope.sha256() || `${envelope.fields.src}-${envelope.id}`
+
+    // 1. Deduplication (§5): replayed jobs get a duplicate ACK if the
+    // sender asked for custody, and are dropped.
+    if (await this.spool.hasSeen(marker)) {
+      return { status: 'duplicate' }
+    }
+
+    // 2. Expiration check (§5): past created + ttl the job dies.
+    if (envelope.expired(now)) {
+      return { status: 'expired' }
+    }
+
+    const cmd = envelope.cmd
+    const handler = this.handlers[cmd]
+    if (handler === undefined) {
+      return { status: 'rejected', reason: 'unknown-cmd' }
+    }
+
+    /** @type {Record<string, string>} */
+    let args
+    try {
+      args = parseArgs(envelope.fields.args || '')
+    } catch (error) {
+      if (!(error instanceof ArgumentError)) throw error
+      return { status: 'rejected', reason: 'malformed-args' }
+    }
+
+    // 3. Dacar authorization (§5): share-scoped commands require a valid
+    // cap token for the exact relation the command needs, granted to the
+    // authenticated sender (link identity when the CLA provides one,
+    // else the envelope src).
+    if (requiredRelation(cmd) !== null) {
+      const share = args.share
+      if (!share) {
+        return { status: 'rejected', reason: 'malformed-args' }
+      }
+      let grantee = senderHash
+      if (grantee === null || grantee === undefined) {
+        try {
+          grantee = hexToBytes(envelope.fields.src)
+        } catch {
+          return { status: 'rejected', reason: 'malformed-args' }
+        }
+      }
+      try {
+        await this.policy.authorize(cmd, envelope.fields.cap || '', grantee, share)
+      } catch (error) {
+        if (!(error instanceof AuthorizationError)) throw error
+        return { status: 'rejected', reason: 'cap-denied' }
+      }
+    }
+
+    // 4. Allowlisted handler execution; handler failures are contained.
+    try {
+      await handler(envelope, args)
+    } catch {
+      return { status: 'rejected', reason: 'handler-error' }
+    }
+
+    // 5. Commit: mark seen so replays are caught.
+    await this.spool.markSeen(marker)
+    return { status: 'delivered' }
+  }
+
+  /**
+   * Append one audit line to `state/xferlog` (§5 accounting).
+   *
+   * @param {number} now
+   * @param {any} envelope
+   * @param {number} size
+   * @param {number} durationMs
+   * @param {string} bearer
+   * @param {string} status
+   * @param {string|undefined} reason
+   */
+  async _log(now, envelope, size, durationMs, bearer, status, reason) {
+    const statusToken = reason ? `${status}:${reason}` : status
+    const line =
+      `${now} ${envelope.fields.src} ${size} ${durationMs} ${bearer} ` +
+      `${envelope.grade} ${envelope.cmd} ${statusToken}\n`
+    await this.spool.fs.appendFile(joinPath(this.spool.root, 'state', 'xferlog'), new TextEncoder().encode(line))
+  }
+}
+
+/**
+ * @param {string} hex
+ * @returns {Uint8Array}
+ */
+function hexToBytes(hex) {
+  if (!/^[0-9a-f]*$/.test(hex) || hex.length % 2 !== 0) {
+    throw new RangeError('malformed hex')
+  }
+  const out = new Uint8Array(hex.length / 2)
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  }
+  return out
+}

@@ -18,6 +18,7 @@
  * @property {(path: string) => Promise<string[]>} readdir
  * @property {(path: string) => Promise<Uint8Array>} readFile
  * @property {(path: string, data: Uint8Array) => Promise<void>} writeFile
+ * @property {(path: string, data: Uint8Array) => Promise<void>} appendFile
  * @property {(path: string) => Promise<{ isDirectory(): boolean, size: number, mtimeMs?: number }>} stat
  * @property {(path: string) => Promise<void>} unlink
  * @property {(from: string, to: string) => Promise<void>} rename
@@ -43,6 +44,9 @@ export const nodeFs = {
   },
   async writeFile(path, data) {
     await fsPromises.writeFile(path, data)
+  },
+  async appendFile(path, data) {
+    await fsPromises.appendFile(path, data)
   },
   async stat(path) {
     return fsPromises.stat(path)
