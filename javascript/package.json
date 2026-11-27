@@ -12,7 +12,7 @@
     "src"
   ],
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test --test-isolation=none --test-force-exit test/*.test.js"
   },
   "keywords": [
     "reticulum",

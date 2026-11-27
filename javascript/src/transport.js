@@ -13,6 +13,7 @@
 // Resources retransmit failed parts internally, mirroring the Python side.
 
 import { Destination, DestType, Link, Resource } from '@reticulum/core'
+import { TransportCore } from '@reticulum/core/src/transport/transport.js'
 import { isEligible } from './grades.js'
 import { EnvelopeError } from './envelope.js'
 
@@ -57,10 +58,15 @@ export class Transport {
     aspect = 'transport',
     now,
     rns,
+    stamps = false,
   }) {
     const transport = new Transport(identity, spool, dispatcher, maxGrade, maxBytes, now)
     transport._name = [appName, aspect].join('.')
     transport.rns = rns
+    // RNS 1.6.0 announce stamps are proof-of-work mined at announce time
+    // (slow under WebCrypto) and unsupported by rns < 1.6 peers; keep them
+    // off unless the whole fleet has standardized on 1.6+.
+    TransportCore.STAMP_DESTINATIONS = Boolean(stamps)
     transport.destination = await Destination.IN(transport._name, DestType.SINGLE, identity, rns)
     rns.transport.bindLocalDestination(transport.destination)
     rns.registerDestination(transport.destination)
@@ -118,7 +124,7 @@ export class Transport {
    * @returns {Promise<any>} the active link
    */
   async connect(peerIdentityHash, { timeoutMs = 30000 } = {}) {
-    const remoteIdentity = await this.rns.transport.recallIdentity(peerIdentityHash)
+    const remoteIdentity = await this.rns.transport.recallIdentity(peerIdentityHash, true)
     if (!remoteIdentity) {
       throw new Error('no announced identity known for ' + bytesToHex(peerIdentityHash))
     }

@@ -19,6 +19,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdtemp, mkdir, writeFile, readFile, rm, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import crypto from 'node:crypto'
 
 import { Identity, Reticulum, setLogLevel } from '@reticulum/core'
@@ -42,18 +43,48 @@ import { sha256Hex } from '../src/sha256.js'
 const SALT = new Uint8Array(32).map((_, i) => i)
 const T0 = 1795679000
 const NOW = T0 + 60
-const PYTHON_DIR = join(new URL('..', import.meta.url).pathname, 'python')
+const PYTHON_DIR = fileURLToPath(new URL('../../python', import.meta.url))
 const NODE_SCRIPT = join(PYTHON_DIR, 'tests', '_rrcp_node.py')
 
-const PYTHON_OK =
-  spawnSync('python3', ['-c', 'import RNS'], { cwd: PYTHON_DIR }).status === 0
+const PYTHON_PROBE = () =>
+  spawnSync('python3', ['-c', 'import RNS'], {
+    cwd: PYTHON_DIR,
+    encoding: 'utf-8',
+  })
+let pythonOk = null
 
-function freePort() {
-  const server = net.createServer()
-  server.listen(0, '127.0.0.1')
-  const port = server.address().port
-  server.close()
-  return port
+/**
+ * Probe lazily with retries: under the default reporter every test file
+ * runs in its own concurrently-spawned child process, and a python3 exec
+ * can transiently ENOENT under that load (observed on Termux).
+ * @returns {boolean}
+ */
+function pythonAvailable() {
+  if (pythonOk !== null) return pythonOk
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (PYTHON_PROBE().status === 0) {
+      pythonOk = true
+      return true
+    }
+  }
+  pythonOk = false
+  return false
+}
+
+async function freePort() {
+  return new Promise((resolve) => {
+    const server = net.createServer()
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address()
+      server.close(() => resolve(port))
+    })
+  })
+}
+
+function bytesToHex(bytes) {
+  let hex = ''
+  for (const byte of bytes) hex += byte.toString(16).padStart(2, '0')
+  return hex
 }
 
 function hexToBytes(hex) {
@@ -88,10 +119,13 @@ function rnsServerConfig(port) {
 }
 
 test('python-to-javascript folder sync over RNS TCP loopback', async () => {
-  if (!PYTHON_OK) {
-    return test.skip('python3 with rns and rrcp not available')
+  if (!pythonAvailable()) {
+    const probe = PYTHON_PROBE()
+    return test.skip(
+      `python3/RNS probe failed: status=${probe.status} error=${String(probe.error)}`,
+    )
   }
-  const port = freePort()
+  const port = await freePort()
   const base = await mkdtemp(join(tmpdir(), 'rrcp-interop-'))
   const cleanup = () => rm(base, { recursive: true, force: true })
   const cfgB = join(base, 'rns-b')
@@ -107,7 +141,7 @@ test('python-to-javascript folder sync over RNS TCP loopback', async () => {
 
   // owner keypair: generated here, shared with the Python peer as
   // PKCS#8 PEM + raw seed; both sides must derive the same issuer hash
-  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519')
+  const { privateKey } = crypto.generateKeyPairSync('ed25519')
   const jwk = privateKey.export({ format: 'jwk' })
   const seed = Buffer.from(jwk.d, 'base64url')
   const ed25519Pub = Buffer.from(jwk.x, 'base64url')
@@ -116,7 +150,6 @@ test('python-to-javascript folder sync over RNS TCP loopback', async () => {
   const ownerSeedPath = join(base, 'owner-seed.hex')
   await writeFile(ownerPemPath, privateKey.export({ format: 'pem', type: 'pkcs8' }))
   await writeFile(ownerSeedPath, seed.toString('hex'))
-  void publicKey
 
   // the minting Identity wraps the same Ed25519 key the PEM holds
   // (reticulum-js private layout: 32 bytes x25519 seed, then 32 bytes
@@ -152,15 +185,19 @@ test('python-to-javascript folder sync over RNS TCP loopback', async () => {
     )
     // ready file: `<transport destination hash> <identity hash>`
     const [destHex, identityHex] = (await readFile(readyFile, 'utf-8')).trim().split(' ')
+    const stage = (name) => writeFile(join(base, 'stages.log'), name + '\n', { flag: 'a' })
+    await stage('child-ready')
 
     // -- boot the JS node A with a TCP client interface ----------------
     setLogLevel('ERROR')
     const cfgA = join(base, 'rns-a')
     await mkdir(cfgA, { recursive: true })
     rns = new Reticulum({ storageAdapter: new FileStorageAdapter(cfgA) })
+    await stage('rns-booted')
     const tcp = new TCPClientInterface({ host: '127.0.0.1', port })
     await tcp.connect()
     rns.addInterface(tcp, true)
+    await stage('tcp-connected')
 
     const identityA = await Identity.generate()
     const spool = new Spool(spoolARoot, nodeFs)
@@ -169,6 +206,7 @@ test('python-to-javascript folder sync over RNS TCP loopback', async () => {
     const engine = new SyncEngine(index, shareA, nodeFs, NOW)
     const dispatcher = new Dispatcher(spool, policy, {}, NOW)
     const transport = await Transport.create({ identity: identityA, spool, dispatcher, rns })
+    await stage('transport-created')
 
     // -- local edit, scan, enqueue both jobs ---------------------------
     const note = join(shareA, 'gear', 'anchor-watch.md')
@@ -178,6 +216,7 @@ test('python-to-javascript folder sync over RNS TCP loopback', async () => {
     await utimes(note, T0, T0)
     await engine.scan()
     assert.deepEqual(index.entries['gear/anchor-watch.md'].ver, { nodejs: 1 })
+    await stage('scanned')
 
     const authority = new ShareAuthority(
       'notes',
@@ -209,16 +248,18 @@ test('python-to-javascript folder sync over RNS TCP loopback', async () => {
       ),
     )
     assert.equal((await spool.jobs('tx')).length, 2)
+    await stage('enqueued')
 
     // -- connect to the Python peer and drain --------------------------
     assert.ok(
-      await await_(() => {
-        const recalled = rns.transport.recallIdentity(hexToBytes(identityHex))
+      await await_(async () => {
+        const recalled = await rns.transport.recallIdentity(hexToBytes(identityHex), true)
         return recalled !== null && recalled !== undefined
       }),
       'peer identity never arrived via announce',
     )
     await transport.connect(hexToBytes(identityHex))
+    await stage('connected')
     assert.ok(
       await await_(async () => (await spool.jobs('tx')).length === 0),
       'spool never drained',
