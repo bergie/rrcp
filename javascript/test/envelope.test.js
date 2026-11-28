@@ -248,3 +248,17 @@ test("spec example header parses", () => {
   assert.deepEqual(parsed.flags, ["custody", "report-del"]);
   assert.deepEqual(parsed.extras, {});
 });
+
+test("malformed cmd rejected", () => {
+  // command names are lowercase hyphenated tokens: anything else
+  // (spaces, slashes, uppercase) is malformed outright, which keeps
+  // handler allowlists unambiguous and audit-log fields space-free
+  for (const cmd of ["rm -rf", "../escape", "sync_delta", "Sync-Delta", ""]) {
+    assert.throws(
+      () => parse(new Envelope(makeFields({ cmd })).serialize()),
+      EnvelopeError,
+      cmd,
+    );
+  }
+  parse(new Envelope(makeFields({ cmd: "rrcp-ccs" })).serialize());
+});

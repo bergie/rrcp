@@ -172,7 +172,8 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(receipts[0].reason, "cap-denied")
 
     def test_unknown_command_rejected(self):
-        envelope = self.receive(self.make_envelope(cmd="rm -rf", args=""))
+        # a command name outside the token charset is malformed outright
+        envelope = self.receive(self.make_envelope(cmd="rmdir", args=""))
         receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].status, "rejected")
         self.assertEqual(receipts[0].reason, "unknown-cmd")

@@ -213,7 +213,11 @@ test("unknown commands, missing share, and malformed args reject", async () => {
   const h = await Harness.make();
   try {
     const cap = await h.authority.mint(RELATION_WRITE, peerBytes(h.peer));
-    await h.receive(h.makeEnvelope({ cmd: "rm -rf", args: "", cap }));
+    // a command name outside the token charset is malformed outright
+    await assert.rejects(() =>
+      h.receive(h.makeEnvelope({ cmd: "rm -rf", args: "", cap })),
+    );
+    await h.receive(h.makeEnvelope({ cmd: "rmdir", args: "", cap }));
     let receipts = await h.dispatcher.processRx({ senderHash: peerBytes(h.peer) });
     assert.equal(receipts[0].reason, "unknown-cmd");
 

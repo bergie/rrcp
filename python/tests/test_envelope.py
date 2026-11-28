@@ -87,6 +87,15 @@ class EnvelopeValidationTests(unittest.TestCase):
         with self.assertRaises(EnvelopeError):
             parse(Envelope(make_fields(dst="8F3A1C9B2E4D7011AABBCCDDEEFF0011")).serialize())
 
+    def test_malformed_cmd_rejected(self):
+        # command names are lowercase hyphenated tokens: anything else
+        # (spaces, slashes, uppercase) is malformed outright, which keeps
+        # handler allowlists unambiguous and audit-log fields space-free
+        for cmd in ("rm -rf", "../escape", "sync_delta", "Sync-Delta", ""):
+            with self.assertRaises(EnvelopeError):
+                parse(Envelope(make_fields(cmd=cmd)).serialize())
+        parse(Envelope(make_fields(cmd="rrcp-ccs")).serialize())
+
     def test_non_numeric_timestamps_rejected(self):
         with self.assertRaises(EnvelopeError):
             parse(Envelope(make_fields(created="yesterday")).serialize())

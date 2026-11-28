@@ -56,6 +56,10 @@ const HASH32_RE = /^[0-9a-f]{32}$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const UINT_RE = /^[0-9]+$/;
 const ASCII_RE = /^[\x20-\x7e]*$/;
+// Command names are lowercase hyphenated tokens (`sync-delta`,
+// `rss-fetch`, `rrcp-ccs`). Restricting the charset keeps handler
+// allowlists unambiguous and audit-log fields space-free.
+const CMD_RE = /^[0-9a-z][0-9a-z-]*$/;
 
 /** An `.rrcp` envelope is malformed or fails validation. */
 export class EnvelopeError extends Error {}
@@ -256,6 +260,9 @@ export function parse(data) {
   }
   if (!isValidGrade(fields.grade)) {
     throw new EnvelopeError(`invalid grade: ${JSON.stringify(fields.grade)}`);
+  }
+  if (!CMD_RE.test(fields.cmd)) {
+    throw new EnvelopeError(`malformed cmd: ${JSON.stringify(fields.cmd)}`);
   }
   if (!ID_RE.test(fields.id)) {
     throw new EnvelopeError(`malformed id: ${JSON.stringify(fields.id)}`);

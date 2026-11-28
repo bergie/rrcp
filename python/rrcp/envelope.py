@@ -44,6 +44,10 @@ _HASH32_RE = re.compile(r"^[0-9a-f]{32}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _UINT_RE = re.compile(r"^[0-9]+$")
 _ASCII_RE = re.compile(r"^[\x20-\x7e]*$")
+#: Command names are lowercase hyphenated tokens (``sync-delta``,
+#: ``rss-fetch``, ``rrcp-ccs``). Restricting the charset keeps handler
+#: allowlists unambiguous and audit-log fields space-free.
+_CMD_RE = re.compile(r"^[0-9a-z][0-9a-z-]*$")
 
 
 class EnvelopeError(ValueError):
@@ -193,6 +197,8 @@ def parse(data):
         raise EnvelopeError(f"unsupported protocol version: {fields['v']!r}")
     if not is_valid_grade(fields["grade"]):
         raise EnvelopeError(f"invalid grade: {fields['grade']!r}")
+    if not _CMD_RE.match(fields["cmd"]):
+        raise EnvelopeError(f"malformed cmd: {fields['cmd']!r}")
     if not _ID_RE.match(fields["id"]):
         raise EnvelopeError(f"malformed id: {fields['id']!r}")
     for key in ("src", "dst"):
