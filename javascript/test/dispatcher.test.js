@@ -112,14 +112,32 @@ test('delivered jobs run the handler and commit seen markers', async () => {
     assert.equal(receipts[0].status, 'delivered')
     assert.equal(h.handled.length, 1)
     assert.deepEqual(h.handled[0][1], { share: 'notes' })
-    assert.equal(await h.spool.hasSeen(envelope.sha256()), true)
+    // replay marker committed: full-envelope digest form
+    const { sha256Hex } = await import('../src/sha256.js')
+    assert.equal(await h.spool.hasSeen(sha256Hex(envelope.serialize())), true)
     assert.equal((await h.spool.jobs('rx')).length, 0)
   } finally {
     await h.cleanup()
   }
 })
 
-test('duplicate replayed jobs are dropped with a duplicate receipt', async () => {
+test('byte-identical retransmissions are dropped as duplicates', async () => {
+  const h = await Harness.make()
+  try {
+    const cap = await h.authority.mint(RELATION_WRITE, peerBytes(h.peer))
+    const wire = h.makeEnvelope({ cap }).serialize()
+    await h.spool.receive(wire)
+    await h.dispatcher.processRx()
+    await h.spool.receive(wire)
+    const receipts = await h.dispatcher.processRx()
+    assert.equal(receipts[0].status, 'duplicate')
+    assert.equal(h.handled.length, 1)
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('a new job with an identical payload is reprocessed', async () => {
   const h = await Harness.make()
   try {
     const cap = await h.authority.mint(RELATION_WRITE, peerBytes(h.peer))
@@ -127,8 +145,8 @@ test('duplicate replayed jobs are dropped with a duplicate receipt', async () =>
     await h.dispatcher.processRx()
     await h.receive(h.makeEnvelope({ id: '019a4f13', cap }))
     const receipts = await h.dispatcher.processRx()
-    assert.equal(receipts[0].status, 'duplicate')
-    assert.equal(h.handled.length, 1)
+    assert.equal(receipts[0].status, 'delivered')
+    assert.equal(h.handled.length, 2)
   } finally {
     await h.cleanup()
   }

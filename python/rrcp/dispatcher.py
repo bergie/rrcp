@@ -7,6 +7,7 @@ execution is forbidden — only handlers explicitly registered for a ``cmd``
 run, and share-scoped commands are rejected without a valid capability.
 """
 
+import hashlib
 import os
 import time
 
@@ -143,7 +144,14 @@ class Dispatcher:
 
     def _run(self, envelope, path, now, sender_hash=None):
         """The pipeline proper; returns ``(status, reason)``."""
-        marker = envelope.sha256() or f"{envelope.fields['src']}-{envelope.id}"
+        # Replay marker: digest over the FULL serialized envelope, not just
+        # the payload. A retransmitted job has byte-identical serialization
+        # and is deduplicated; a new job that merely carries an identical
+        # payload (e.g. a periodic sync-manifest, whose re-evaluation is the
+        # point) is processed again — handlers are idempotent. Payload-only
+        # markers were observed live to permanently swallow periodic
+        # manifests, so one-sided peer edits were never discovered.
+        marker = hashlib.sha256(envelope.serialize()).hexdigest()
 
         # 1. Deduplication (§5): replayed jobs get a duplicate ACK if the
         # sender asked for custody, and are dropped.

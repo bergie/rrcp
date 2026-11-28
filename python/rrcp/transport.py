@@ -32,7 +32,6 @@ import RNS
 
 from .envelope import EnvelopeError
 from .grades import is_eligible
-
 #: Path registered for small control jobs (§4.1).
 EXEC_PATH = "/rrcp/exec"
 
@@ -69,6 +68,10 @@ class Transport:
         self._now = now
         self.links = []
         self.events = []  # (kind, detail) tuples for tests and status
+        # drain runs from both the daemon loop and RNS callback threads;
+        # re-entrancy would double-send jobs (caught by seen/ dedup on the
+        # peer, but wasteful), so concurrent drains are skipped
+        self._drain_lock = threading.Lock()
         self._app_name = app_name
         self._aspect = aspect
         self.destination = RNS.Destination(
@@ -183,8 +186,18 @@ class Transport:
 
         Jobs are scanned in spool order, skipping those above the link's
         ``max_grade`` or ``max_bytes`` and purging expired ones. Returns
-        the list of job ids sent.
+        the list of job ids sent. Concurrent calls (daemon loop + RNS
+        callback thread) are coalesced: a drain already in progress wins
+        and the caller proceeds without sending.
         """
+        if not self._drain_lock.acquire(blocking=False):
+            return []
+        try:
+            return self._drain_locked(link, timeout)
+        finally:
+            self._drain_lock.release()
+
+    def _drain_locked(self, link, timeout):
         self.spool.purge_expired(self._time())
         sent = []
         for envelope, path in self.spool.jobs("tx"):

@@ -69,18 +69,34 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(receipts[0].status, "delivered")
         self.assertEqual(len(self.handled), 1)
         self.assertEqual(self.handled[0][1], {"share": "notes"})
-        # replay marker committed: payload digest form
-        self.assertTrue(self.spool.has_seen(envelope.sha256()))
+        # replay marker committed: full-envelope digest form
+        marker = __import__("hashlib").sha256(envelope.serialize()).hexdigest()
+        self.assertTrue(self.spool.has_seen(marker))
         self.assertEqual(self.spool.jobs("rx"), [])
 
     def test_duplicate_replayed_job_dropped(self):
-        self.receive(self.make_envelope())
+        # a byte-identical retransmission (same id, same created) is a
+        # replay: the full-envelope marker matches and the job is dropped
+        wire = self.make_envelope().serialize()
+        self.spool.receive(wire)
         self.dispatcher.process_rx()
-        self.receive(self.make_envelope(id="019a4f13"))  # same payload digest
+        self.spool.receive(wire)
         receipts = self.dispatcher.process_rx()
         self.assertEqual(receipts[0].status, "duplicate")
         self.assertEqual(len(self.handled), 1)
         self.assertEqual(self.spool.jobs("rx"), [])
+
+    def test_new_job_with_identical_payload_is_reprocessed(self):
+        # a genuinely new transmission (fresh id) carrying an identical
+        # payload is processed again — handlers are idempotent, and this is
+        # what keeps periodic sync-manifests re-evaluating
+        cap = self.authority.mint(RELATION_WRITE, bytes.fromhex(self.peer))
+        self.receive(self.make_envelope(cap=cap))
+        self.dispatcher.process_rx()
+        self.receive(self.make_envelope(id="019a4f13", cap=cap))
+        receipts = self.dispatcher.process_rx()
+        self.assertEqual(receipts[0].status, "delivered")
+        self.assertEqual(len(self.handled), 2)
 
     def test_expired_job_deleted(self):
         envelope = self.receive(

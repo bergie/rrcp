@@ -8,6 +8,7 @@
 // capability for the authenticated sender.
 
 import { joinPath } from './paths.js'
+import { sha256Hex } from './sha256.js'
 import { AuthorizationError, requiredRelation } from './auth.js'
 import { EnvelopeError, parse as parseEnvelope } from './envelope.js'
 
@@ -173,7 +174,14 @@ export class Dispatcher {
    * @returns {Promise<{ status: string, reason?: string }>}
    */
   async _run(envelope, path, now, senderHash) {
-    const marker = envelope.sha256() || `${envelope.fields.src}-${envelope.id}`
+    // Replay marker: digest over the FULL serialized envelope, not just
+    // the payload. A retransmitted job has byte-identical serialization
+    // and is deduplicated; a new job that merely carries an identical
+    // payload (e.g. a periodic sync-manifest, whose re-evaluation is the
+    // point) is processed again — handlers are idempotent. Payload-only
+    // markers were observed live to permanently swallow periodic
+    // manifests, so one-sided peer edits were never discovered.
+    const marker = sha256Hex(envelope.serialize())
 
     // 1. Deduplication (§5): replayed jobs get a duplicate ACK if the
     // sender asked for custody, and are dropped.

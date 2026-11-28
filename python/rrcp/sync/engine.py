@@ -96,10 +96,10 @@ class SyncEngine:
         """Run the share scanner and return its :class:`ScanResult`."""
         result = self.scanner.scan()
         if result.changed:
-            self._persist()
+            self.persist()
         return result
 
-    def _persist(self):
+    def persist(self):
         """Atomically write the index to ``persist_path``, when configured."""
         if self.persist_path is None:
             return
@@ -207,7 +207,7 @@ class SyncEngine:
             else:
                 self._apply_deletion(event, result)
         if result.written or result.deleted or result.conflicts:
-            self._persist()
+            self.persist()
         return result
         return result
 

@@ -172,27 +172,19 @@ def run_daemon(args):
                             spool, authority, identity.hash, peer_hash, engine.index.share, payload
                         )
                         print(f"rrcpd: queued {len(result.changed)} changed entries", file=sys.stderr)
-                    manifest = Envelope(
-                        {
-                            "v": "1",
-                            "id": uuid.uuid4().hex[:8],
-                            "grade": "A",
-                            "src": identity.hash.hex(),
-                            "dst": peer_hash.hex(),
-                            "created": str(int(time.time())),
-                            "ttl": str(DEFAULT_TTL),
-                            "cmd": "sync-manifest",
-                            "args": f"share={engine.index.share}",
-                            "cap": authority.mint(RELATION_WRITE, identity.hash),
-                        },
-                        engine.manifest_payload(),
-                    )
-                    spool.enqueue(manifest)
                 elif result.changed:
                     print(
                         "rrcpd: local changes pending but no --peer configured; "
                         "run with --peer to push proactively",
                         file=sys.stderr,
+                    )
+                if peer_hash:
+                    # a periodic manifest keeps both sides discovering
+                    # one-sided changes even without local edits; each
+                    # carries fresh base_seq/new_seq args so §5 replay
+                    # dedup never swallows it
+                    spool.enqueue(
+                        manifest_envelope(engine, authority, identity.hash, peer_hash)
                     )
                 next_scan = now + args.interval
             if transport.links:
@@ -200,6 +192,39 @@ def run_daemon(args):
             time.sleep(0.2)
     except KeyboardInterrupt:
         print("rrcpd: shutting down", file=sys.stderr)
+
+
+def manifest_envelope(engine, authority, identity_hash, peer_hash, ttl=DEFAULT_TTL, now=None):
+    """Build one proactive sync-manifest job toward *peer_hash*.
+
+    The share ``seq`` is bumped and echoed as ``base_seq``/``new_seq``
+    args (SPEC.md §3.1 example), so every manifest carries a distinct
+    payload: §5 replay deduplication would otherwise drop identical
+    periodic manifests before the receiver re-compares version vectors,
+    and one-sided peer edits would never be discovered.
+    """
+    if now is None:
+        now = int(time.time())
+    if callable(now):
+        now = int(now())
+    base_seq = engine.index.seq
+    engine.index.bump_seq()
+    engine.persist()
+    return Envelope(
+        {
+            "v": "1",
+            "id": uuid.uuid4().hex[:8],
+            "grade": "A",
+            "src": identity_hash.hex(),
+            "dst": peer_hash.hex(),
+            "created": str(now),
+            "ttl": str(ttl),
+            "cmd": "sync-manifest",
+            "args": f"share={engine.index.share} base_seq={base_seq} new_seq={engine.index.seq}",
+            "cap": authority.mint(RELATION_WRITE, identity_hash),
+        },
+        engine.manifest_payload(),
+    )
 
 
 def _enqueue_delta(spool, authority, identity_hash, peer_hash, share, payload):
