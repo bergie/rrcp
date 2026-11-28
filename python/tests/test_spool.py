@@ -130,6 +130,21 @@ class SpoolSeenTests(unittest.TestCase):
             with self.assertRaises(SpoolError):
                 self.spool.mark_seen(marker)
 
+    def test_prune_seen_removes_only_stale_markers(self):
+        import time as time_module
+
+        old_marker = "b" * 64
+        fresh_marker = "c" * 64
+        old_path = self.spool.mark_seen(old_marker)
+        self.spool.mark_seen(fresh_marker)
+        # backdate the old marker past the horizon
+        stale = time_module.time() - 3628801
+        os.utime(old_path, (stale, stale))
+        removed = self.spool.prune_seen(time_module.time())
+        self.assertEqual(removed, [old_marker])
+        self.assertFalse(self.spool.has_seen(old_marker))
+        self.assertTrue(self.spool.has_seen(fresh_marker))
+
 
 class SpoolIngestBoundTests(unittest.TestCase):
     """§8 resource bounds: hostile oversized envelopes are refused."""

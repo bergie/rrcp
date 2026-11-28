@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, opendir, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, opendir, readFile, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -198,4 +198,22 @@ test("receive refuses envelopes past the ingest bound", async () => {
   const names = [];
   for await (const name of await opendir(join(spool.root, "rx"))) names.push(name);
   assert.deepEqual(names, []);
+});
+
+test("pruneSeen removes only stale markers", async () => {
+  // §5 GC: replay markers must outlive plausible retransmissions but
+  // otherwise grow without bound
+  const { spool } = await makeSpool();
+  await spool.ready;
+  const oldMarker = "b".repeat(64);
+  const freshMarker = "c".repeat(64);
+  const oldPath = await spool.markSeen(oldMarker);
+  await spool.markSeen(freshMarker);
+  // backdate the old marker past the horizon
+  const stale = new Date((Date.now() - 3628801 * 1000));
+  await utimes(oldPath, stale, stale);
+  const removed = await spool.pruneSeen(Math.trunc(Date.now() / 1000));
+  assert.deepEqual(removed, [oldMarker]);
+  assert.equal(await spool.hasSeen(oldMarker), false);
+  assert.equal(await spool.hasSeen(freshMarker), true);
 });

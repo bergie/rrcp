@@ -12,6 +12,11 @@ import re
 
 from .envelope import EnvelopeError, MAX_ENVELOPE_BYTES, parse
 
+#: Replay markers older than this are garbage-collected from ``seen/``.
+#: Replay protection only needs to outlive any plausible retransmission;
+#: 42 days mirrors the tombstone horizon (§6.1).
+SEEN_HORIZON_SECONDS = 3628800
+
 _SEEN_RE = re.compile(r"^[0-9a-f]{64}$|^[0-9a-f]{32}-[0-9a-f]{8}$")
 
 
@@ -153,6 +158,26 @@ class Spool:
         with open(path, "ab"):
             pass
         return path
+
+    def prune_seen(self, now, horizon=SEEN_HORIZON_SECONDS):
+        """Delete ``seen/`` markers older than *horizon* (§5 GC).
+
+        Markers must outlive any plausible retransmission — the longest
+        job TTL plus custody retries — but they otherwise grow without
+        bound. Uses the marker file's mtime; returns the removed names.
+        """
+        seen_dir = self._dir("seen")
+        expired = []
+        for name in sorted(os.listdir(seen_dir)):
+            path = os.path.join(seen_dir, name)
+            try:
+                mtime = os.path.getmtime(path)
+            except OSError:
+                continue
+            if now - mtime > horizon:
+                os.remove(path)
+                expired.append(name)
+        return expired
 
 
 def _validate_seen_marker(marker):

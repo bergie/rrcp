@@ -190,12 +190,16 @@ def run_daemon(args):
     next_scan = 0.0
     next_announce = 0.0
     next_connect = 0.0
+    next_seen_prune = 0.0
     try:
         while True:
             now = time.monotonic()
             if now >= next_announce:
                 transport.announce()
                 next_announce = now + 5
+            if now >= next_seen_prune:
+                spool.prune_seen(int(time.time()))
+                next_seen_prune = now + 3600
             if peer_hash and not transport.links and now >= next_connect:
                 try:
                     transport.connect(peer_hash)

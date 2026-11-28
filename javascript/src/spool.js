@@ -18,6 +18,13 @@ const SEEN_RE = /^([0-9a-f]{64}|[0-9a-f]{32}-[0-9a-f]{8})$/;
 /** A spool directory operation failed. */
 export class SpoolError extends Error {}
 
+/**
+ * Replay markers older than this are garbage-collected from `seen/`.
+ * Replay protection only needs to outlive any plausible retransmission;
+ * 42 days mirrors the tombstone horizon (§6.1).
+ */
+export const SEEN_HORIZON_SECONDS = 3628800;
+
 /** Spool subdirectories created on init (SPEC.md §2). */
 const DIRECTORIES = ["tmp", "tx", "custody", "rx", "seen", "state"];
 
@@ -213,6 +220,37 @@ export class Spool {
     const path = join(this.root, "seen", marker);
     await this.fs.writeFile(path, new Uint8Array(0));
     return path;
+  }
+
+  /**
+   * Delete `seen/` markers older than `horizon` (§5 GC). Markers must
+   * outlive any plausible retransmission — the longest job TTL plus
+   * custody retries — but they otherwise grow without bound. Uses the
+   * marker file's mtime; returns the removed names.
+   *
+   * @param {number} now seconds since epoch
+   * @param {number} [horizon]
+   * @returns {Promise<string[]>}
+   */
+  async pruneSeen(now, horizon = SEEN_HORIZON_SECONDS) {
+    await this.ready;
+    const seenDir = join(this.root, "seen");
+    const expired = [];
+    for (const name of (await this.fs.readdir(seenDir)).slice().sort()) {
+      const path = join(seenDir, name);
+      let mtimeMs;
+      try {
+        mtimeMs = (await this.fs.stat(path)).mtimeMs;
+      } catch {
+        continue;
+      }
+      if (mtimeMs === undefined) continue;
+      if (now - Math.trunc(mtimeMs / 1000) > horizon) {
+        await this.fs.unlink(path);
+        expired.push(name);
+      }
+    }
+    return expired;
   }
 
   /**

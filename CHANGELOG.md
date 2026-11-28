@@ -29,6 +29,10 @@
 - Release tooling mirroring the Dacar repository: `make release` / `make release-dry` (PyPI sdist+wheel via build+twine, npm publish with prerelease-aware dist-tag), and a `.github/workflows/release.yml` publishing on `v*` tags via OIDC trusted publishing with a manual dry-run mode.
 - Spool.receive() for atomic rx/ ingest by convergence layers (§4.1, §4.3).
 
+### Added
+
+- `Spool.pruneSeen()` garbage-collects `seen/` replay markers older than 42 days (mirroring the tombstone horizon), wired into the `rrcpd` and `rrcp-gateway` daemon loops hourly (§5 GC). Previously markers grew without bound on long-lived nodes.
+
 ### Changed
 
 - Stabilizations surfaced by the interop test: `@reticulum/core` 0.10.x mines RNS 1.6.0 announce stamps by default (proof-of-work at announce time, unsupported by rns < 1.6 peers) so rrcp's transport takes a `stamps` option (real operation stamps announces; tests and CI opt out); the JS test suite runs in-process (`--test-isolation=none --test-force-exit`) since per-file child isolation broke cross-process spawns on Termux; and the Python peer node now creates its RNS identity on first boot, reporting transport destination and identity hashes in the ready file.
