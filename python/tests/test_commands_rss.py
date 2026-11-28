@@ -86,6 +86,16 @@ class NoteRenderingTests(unittest.TestCase):
         # non-ascii runs collapse to dashes, keeping the ascii fragments
         self.assertEqual(slugify("Käyttöä"), "k-ytt")
 
+    def test_dtd_feeds_rejected(self):
+        # RSS/Atom never need a DTD; refusing them closes xml.etree's
+        # entity-expansion ("billion laughs") exposure on the gateway
+        bomber = (
+            b"<?xml version='1.0'?>\n<!DOCTYPE lolz [\n<!ENTITY lol 'lol'>\n"
+            b"]>\n<rss>&lol;</rss>"
+        )
+        with self.assertRaises(FetchError):
+            parse_feed(bomber)
+
     def test_url_scheme_allowlist(self):
         # only plain HTTP(S) feeds are fetchable: the url arg is chosen by
         # the requester and the gateway is internet-facing, so file://

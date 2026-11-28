@@ -240,16 +240,6 @@ class Transport:
         finally:
             self._drain_lock.release()
 
-    def _remote_destination_hash(self, link):
-        """The remote end's ``rrcp.transport`` destination hash, or None."""
-        remote = link.get_remote_identity() if link is not None else None
-        if remote is None:
-            return None
-        try:
-            return RNS.Destination.hash_from_name_and_identity("rrcp.transport", remote)
-        except Exception:  # pylint: disable=broad-except
-            return None
-
     def _drain_locked(self, link, timeout):
         remote_hash = self._remote_destination_hash(link)
         self.spool.purge_expired(self._time())

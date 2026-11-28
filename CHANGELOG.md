@@ -39,6 +39,8 @@
 
 ### Fixed
 
+- `rss-feed` parsing refuses documents containing a DTD: RSS/Atom feeds never need one, and this closes `xml.etree`'s entity-expansion ("billion laughs") exposure on the internet-facing gateway for expat builds predating the built-in amplification limits.
+- Dead code: duplicated `return` in the sync engine's `apply_delta` and a duplicated `_remote_destination_hash` method in the Python transport.
 - The Python dispatcher serializes concurrent `process_rx()` runs with a lock. RNS invokes request/resource callbacks on their own threads, so an inbound small job and a concluding Resource could previously race over the same `rx/` files (double handler execution, duplicate reply jobs, removal races).
 - The JS transport now attributes `/rrcp/exec` requests to the link the request actually arrived on (provided by the request dispatcher) instead of the most recently opened link — with several concurrent links a job could previously be authorized against another peer's attested identity.
 - Delta `mtime` header values are validated as unsigned integers before parsing (both implementations). Previously a malformed value raised a bare `ValueError` mid-stream in Python, and in JavaScript became a `NaN` that flowed into the share index and corrupted the persisted `state/sync-<share>.ndb` (the daemon would then refuse to boot on the malformed index).

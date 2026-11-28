@@ -211,7 +211,6 @@ class SyncEngine:
         if result.written or result.deleted or result.conflicts:
             self.persist()
         return result
-        return result
 
     def _apply_file(self, event, result):
         path = event["path"]

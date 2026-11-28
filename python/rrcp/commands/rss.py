@@ -126,6 +126,11 @@ def _normalize_date(raw):
 def parse_feed(data, fetched_at=None):
     """Parse RSS 2.0 or Atom XML into entry dicts (title, link, id, ...)."""
     fetched_at = fetched_at if fetched_at is not None else time.time()
+    # RSS/Atom feeds never need a DTD; refusing documents with one also
+    # closes xml.etree's entity-expansion ("billion laughs") exposure on
+    # expat builds that predate the built-in amplification limits
+    if b"<!doctype" in data.lower():
+        raise FetchError("feed DTDs are not accepted")
     try:
         root = ET.fromstring(data)
     except ET.ParseError as exc:
