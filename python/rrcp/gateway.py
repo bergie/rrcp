@@ -14,7 +14,7 @@ import sys
 import time
 
 from .auth import ShareAuthority, load_owner, owner_hash_from_public_key, parse_caps, ProvisionedCaps
-from .cli import build_handlers
+from .cli import ShareMount, build_handlers
 from .commands.rss import make_rss_fetch_handler
 from .dispatcher import Dispatcher
 from .spool import Spool
@@ -43,7 +43,8 @@ def build_parser():
         action="append",
         default=[],
         metavar="RELATION=TOKEN",
-        help="provisioned grant token (repeat: read=, write=, execute=)",
+        help="provisioned grant token (repeat: read=, write=, execute=,"
+        " or share-labeled like notes/write=)",
     )
     parser.add_argument("--salt", required=True, help="namespace salt (hex)")
     parser.add_argument("--peer", help="optional destination hash to dial proactively")
@@ -63,7 +64,7 @@ def build_gateway(args):
 
     from .sync.engine import SyncEngine
     from .sync.index import SyncIndex
-    from .cli import build_handlers
+    from .cli import ShareMount, build_handlers
     from .transport import Transport
 
     spool = Spool(args.spool)
@@ -75,14 +76,22 @@ def build_gateway(args):
         authority = ShareAuthority(args.share, owner_identity, salt=salt)
     else:
         owner_public_key = bytes.fromhex(args.owner_public_key)
+        # full 64-byte RNS public key; the keyring pins its Ed25519 half
         owner_hash = owner_hash_from_public_key(owner_public_key)
+        signing_key = owner_public_key[32:]
+        # the gateway mounts a single share; accept unlabeled provisions
+        # plus any labeled for this share (labeled wins)
+        unlabeled, labeled = parse_caps(args.cap)
+        caps = dict(labeled.get(args.share, {}))
+        for relation, token in unlabeled.items():
+            caps.setdefault(relation, token)
         authority = ProvisionedCaps(
             owner_hash,
             salt,
-            owner_public_key,
+            signing_key,
             identity.hash,
             share=args.share,
-            caps=parse_caps(args.cap),
+            caps=caps,
         )
     # the gateway mounts the sync handlers over a null share (an empty
     # scratch root): syncing peers' manifests get proper reply-manifests,
@@ -92,7 +101,7 @@ def build_gateway(args):
     index = SyncIndex(share=args.share, root=scratch_root, node=args.node)
     engine = SyncEngine(index, scratch_root)
     handlers = dict(
-        build_handlers(engine, spool, authority, identity.hash)
+        build_handlers({args.share: ShareMount(engine, authority)}, spool, identity.hash)
     )
     if "rss-fetch" in args.command:
         handlers["rss-fetch"] = make_rss_fetch_handler(

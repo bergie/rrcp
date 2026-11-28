@@ -39,6 +39,11 @@ export {
 } from "./envelope.js";
 export { nodeFs } from "./fs/node.js";
 export {
+  buildHandlers,
+  DEFAULT_TTL,
+  ShareMount,
+} from "./handlers.js";
+export {
   gradeKey,
   isEligible,
   isValidGrade,

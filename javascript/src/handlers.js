@@ -30,26 +30,6 @@ function senderDestination(envelope, context) {
 }
 
 /**
- * Reject jobs whose `share` arg names a share this node does not mount.
- * The dispatcher authorizes against the object the *envelope* claims
- * (`rrcp:sync:<share>`), so a peer with a legitimate write grant on one
- * share could otherwise push into a different share this node happens to
- * mount. Handlers are bound to one share each, so a mismatched job must
- * never run against local state.
- *
- * @param {Record<string, string>} args
- * @param {import('./sync/engine.js').SyncEngine} engine
- */
-function requireOwnShare(args, engine) {
-  const claimed = args.share;
-  if (claimed !== engine.index.share) {
-    throw new Error(
-      `share mismatch: this node mounts ${engine.index.share}, not ${claimed}`,
-    );
-  }
-}
-
-/**
  * Build one sync-manifest job toward `peerHash`, bumping the share seq
  * (mirrors python/rrcp/cli.py manifest_envelope).
  *
@@ -80,23 +60,36 @@ async function manifestEnvelope(engine, authority, identityHash, peerHash) {
   return envelope;
 }
 
+/** One §6 named share wired into a daemon: its sync engine and the cap
+ * authority used to mint (or replay provisioned) tokens for it. */
+export class ShareMount {
+  /**
+   * @param {import('./sync/engine.js').SyncEngine} engine
+   * @param {ShareAuthority} authority
+   */
+  constructor(engine, authority) {
+    this.engine = engine;
+    this.authority = authority;
+  }
+
+  /** @returns {string} */
+  get share() {
+    return this.engine.index.share;
+  }
+}
+
 /**
  * Wire the allowlisted §6.2 handlers to reply-job enqueueing.
  *
- * @param {import('./sync/engine.js').SyncEngine} engine
+ * @param {Record<string, ShareMount>} mounts share name → mount; handlers
+ *        route by the envelope's `share` arg (§6 named-share dispatch): an
+ *        unknown share is rejected, and the §5 Dacar authorization has
+ *        already evaluated the job against the claimed `rrcp:sync:<share>`
  * @param {import('./spool.js').Spool} spool
- * @param {ShareAuthority} authority must be able to mint caps for
- *        `identityHash` (this node's grants on the shared namespace)
  * @param {Uint8Array} identityHash this node's identity hash (envelope src)
  * @param {{ ttl?: number, now?: number|(() => number) }} [options]
  */
-export function buildHandlers(
-  engine,
-  spool,
-  authority,
-  identityHash,
-  options = {},
-) {
+export function buildHandlers(mounts, spool, identityHash, options = {}) {
   const ttl = options.ttl ?? DEFAULT_TTL;
 
   /** @returns {number} */
@@ -115,7 +108,7 @@ export function buildHandlers(
    * @param {Uint8Array} dstHash
    * @returns {Promise<void>}
    */
-  async function enqueue(cmd, grade, payload, relation, dstHash) {
+  async function enqueue(mount, cmd, grade, payload, relation, dstHash) {
     const created = time();
     const envelope = new Envelope(
       {
@@ -127,12 +120,34 @@ export function buildHandlers(
         created: String(created),
         ttl: String(ttl),
         cmd,
-        args: `share=${engine.index.share}`,
-        cap: await authority.mint(relation, identityHash),
+        args: `share=${mount.engine.index.share}`,
+        cap: await mount.authority.mint(relation, identityHash),
       },
       payload,
     );
     await spool.enqueue(envelope);
+  }
+
+  /**
+   * Route a job to its mounted share, rejecting unknown ones. The
+   * dispatcher authorizes against the object the *envelope* claims
+   * (`rrcp:sync:<share>`), so a peer with a legitimate write grant on
+   * one mounted share could otherwise push into a different mounted
+   * share. Every job must name a share this node actually mounts.
+   *
+   * @param {Record<string, string>} args
+   * @returns {ShareMount}
+   */
+  function mountFor(args) {
+    const claimed = args.share;
+    const mount = mounts[claimed];
+    if (mount === undefined) {
+      const mounted = Object.keys(mounts).sort().join(", ") || "none";
+      throw new Error(
+        `share mismatch: this node mounts ${mounted}, not ${claimed}`,
+      );
+    }
+    return mount;
   }
 
   return {
@@ -141,17 +156,19 @@ export function buildHandlers(
      * @param {Record<string, string>} _args
      */
     "sync-manifest": async (envelope, args, context) => {
-      requireOwnShare(args, engine);
+      const mount = mountFor(args);
+      const engine = mount.engine;
       const decision = await engine.receiveManifest(envelope.payload);
       const replyTo = senderDestination(envelope, context);
       if (decision.pull.length) {
         const pullPayload = new TextEncoder().encode(
           `${decision.pull.join("\n")}\n`,
         );
-        await enqueue("sync-pull", "A", pullPayload, RELATION_READ, replyTo);
+        await enqueue(mount, "sync-pull", "A", pullPayload, RELATION_READ, replyTo);
       }
       if (decision.delta.length) {
         await enqueue(
+          mount,
           "sync-delta",
           "G",
           decision.delta,
@@ -164,7 +181,7 @@ export function buildHandlers(
         // edits; flagged no_ack=1 so the exchange terminates
         const reply = await manifestEnvelope(
           engine,
-          authority,
+          mount.authority,
           identityHash,
           replyTo,
         );
@@ -178,14 +195,15 @@ export function buildHandlers(
      * @param {Record<string, string>} _args
      */
     "sync-pull": async (envelope, args, context) => {
-      requireOwnShare(args, engine);
+      const mount = mountFor(args);
       const paths = new TextDecoder()
         .decode(envelope.payload)
         .split("\n")
         .filter((path) => path);
-      const delta = await engine.buildPullDelta(paths);
+      const delta = await mount.engine.buildPullDelta(paths);
       if (delta.length) {
         await enqueue(
+          mount,
           "sync-delta",
           "G",
           delta,
@@ -200,8 +218,8 @@ export function buildHandlers(
      * @param {Record<string, string>} _args
      */
     "sync-delta": async (envelope, args, _context) => {
-      requireOwnShare(args, engine);
-      await engine.applyDelta(envelope.payload);
+      const mount = mountFor(args);
+      await mount.engine.applyDelta(envelope.payload);
     },
   };
 }

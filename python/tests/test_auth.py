@@ -175,13 +175,16 @@ class ProvisionedCapsTests(unittest.TestCase):
     def _caps(self, **relations):
         from rrcp import ProvisionedCaps, parse_caps
 
+        unlabeled, _labeled = parse_caps(
+            [f"{relation}={token}" for relation, token in relations.items()]
+        )
         return ProvisionedCaps(
             self.owner_hash,
             SALT,
             self.owner_identity.sig_pub_bytes,
             self.grantee,
             share="notes",
-            caps=parse_caps([f"{relation}={token}" for relation, token in relations.items()]),
+            caps=unlabeled,
         )
 
     def test_provisioned_caps_mint_interface(self):
@@ -209,7 +212,15 @@ class ProvisionedCapsTests(unittest.TestCase):
         for value in ("write", "=token", "write=", "write=a write=b", "admin=token"):
             with self.assertRaises(ValueError):
                 parse_caps([value])
-        self.assertEqual(parse_caps(["read=a", "write=b"]), {"read": "a", "write": "b"})
+        self.assertEqual(
+            parse_caps(["read=a", "write=b"]), ({"read": "a", "write": "b"}, {})
+        )
+        # share-labeled provisions land in the labeled map; share names
+        # are slugs so the "/" disambiguates
+        self.assertEqual(
+            parse_caps(["notes/read=a", "books/write=b", "execute=c"]),
+            ({"execute": "c"}, {"notes": {"read": "a"}, "books": {"write": "b"}}),
+        )
 
     def test_owner_hash_derivation_matches_rns(self):
         # the issuer hash is the RNS identity hash — the dacar CLI's

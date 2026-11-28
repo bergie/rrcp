@@ -45,7 +45,8 @@ def build_parser():
         action="append",
         default=[],
         metavar="RELATION=TOKEN",
-        help="provisioned grant token (repeat: read=, write=, execute=)",
+        help="provisioned grant token (repeat: read=, write=, execute=,"
+        " or share-labeled like notes/write=)",
     )
     parser.add_argument("--salt", required=True, help="namespace salt (hex)")
     parser.add_argument("--peer", required=True, help="destination transport hash (hex)")
@@ -103,14 +104,22 @@ def main(argv=None):
         authority = ShareAuthority(share or "default", owner_identity, salt=salt)
     else:
         owner_public_key = bytes.fromhex(args.owner_public_key)
+        # full 64-byte RNS public key; the keyring pins its Ed25519 half
         owner_hash = owner_hash_from_public_key(owner_public_key)
+        signing_key = owner_public_key[32:]
+        # a single job: unlabeled provisions suffice for execute caps;
+        # share-labeled ones apply when the job names a share (labeled wins)
+        unlabeled, labeled = parse_caps(args.cap)
+        caps = dict(labeled.get(share, {})) if share else {}
+        for relation, token in unlabeled.items():
+            caps.setdefault(relation, token)
         authority = ProvisionedCaps(
             owner_hash,
             salt,
-            owner_public_key,
+            signing_key,
             identity.hash,
             share=share,
-            caps=parse_caps(args.cap),
+            caps=caps,
         )
 
     try:

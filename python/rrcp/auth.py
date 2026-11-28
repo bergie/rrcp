@@ -260,24 +260,39 @@ class ProvisionedCaps:
 
 
 def parse_caps(values):
-    """Parse ``["write=TOKEN", ...]`` CLI values into a relation→token map.
+    """Parse ``--cap`` provisions into unlabeled and share-labeled maps.
 
-    Recognized relations are the share relations (``read``, ``write``)
-    and ``execute`` for remote-execution commands.
+    ``write=TOKEN`` labels only the relation; ``notes/write=TOKEN`` also
+    names the share it grants (share names are slugs, so the ``/``
+    disambiguates). Unlabeled provisions are only valid when exactly one
+    share is mounted. Recognized relations are the share relations
+    (``read``, ``write``) and ``execute`` for remote-execution commands.
+
+    Returns ``(unlabeled, labeled)``: *unlabeled* maps relation→token,
+    *labeled* maps share→{relation: token}.
     """
-    caps = {}
+    unlabeled, labeled = {}, {}
     for value in values or ():
-        relation, sep, token = value.partition("=")
-        if not sep or not relation or not token or relation in caps:
+        label, sep, token = value.partition("=")
+        if not sep or not label or not token:
             raise ValueError(f"malformed cap provision: {value!r}")
+        share = None
+        relation = label
+        if "/" in label:
+            share, _, relation = label.partition("/")
+            if not share:
+                raise ValueError(f"malformed cap provision: {value!r}")
         if relation not in (RELATION_READ, RELATION_WRITE, RELATION_EXECUTE):
             raise ValueError(f"unknown relation in cap provision: {relation!r}")
         if any(ch.isspace() for ch in token):
             # cap tokens (base64url or hex) never contain whitespace; a
             # spaced value means tokens were pasted together
-            raise ValueError(f"cap token for {relation!r} contains whitespace")
-        caps[relation] = token
-    return caps
+            raise ValueError(f"cap token for {label!r} contains whitespace")
+        target = unlabeled if share is None else labeled.setdefault(share, {})
+        if relation in target:
+            raise ValueError(f"duplicate cap provision for {label!r}")
+        target[relation] = token
+    return unlabeled, labeled
 
 
 class SharePolicy:

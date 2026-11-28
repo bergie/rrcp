@@ -12,6 +12,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  unlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -22,7 +23,7 @@ import { Identity } from "@reticulum/core";
 import { ShareAuthority } from "../src/auth.js";
 import { Envelope } from "../src/envelope.js";
 import { nodeFs } from "../src/fs/node.js";
-import { buildHandlers, DEFAULT_TTL } from "../src/handlers.js";
+import { buildHandlers, DEFAULT_TTL, ShareMount } from "../src/handlers.js";
 import {
   Dispatcher,
   RELATION_WRITE,
@@ -75,9 +76,12 @@ async function makeNode(name, ownerIdentity, identityHash, base) {
     SALT,
     await ownerIdentity.getPublicKey(),
   );
-  const handlers = buildHandlers(engine, spool, authority, identityHash, {
-    now: NOW,
-  });
+  const handlers = buildHandlers(
+    { [engine.index.share]: new ShareMount(engine, authority) },
+    spool,
+    identityHash,
+    { now: NOW },
+  );
   const dispatcher = new Dispatcher(spool, policy, handlers, NOW);
   return { spool, index, engine, dispatcher };
 }
@@ -177,9 +181,8 @@ test("daemon-issued reply jobs carry the correct cap relations", async () => {
       alice.index.entries["a.md"],
     ]);
     const handlers = buildHandlers(
-      alice.engine,
+      { notes: new ShareMount(alice.engine, authority) },
       alice.spool,
-      authority,
       aliceHash,
       {
         now: NOW,
@@ -268,6 +271,157 @@ test("share-mismatched jobs never touch the mounted share", async () => {
     // nothing was applied to the mounted share
     assert.deepEqual(Object.keys(bob.index.entries), []);
     assert.deepEqual(await nodeFs.readdir(bob.engine.root), []);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("both shares converge and unknown shares are rejected", async () => {
+  // mirrors python/tests/test_multi_share.py: one node mounting notes +
+  // books exchanges manifests, pulls, and deltas with a peer mounting the
+  // same two shares, under per-share Dacar authorization; a job for an
+  // unmounted share is rejected by the router
+  const ownerIdentity = await Identity.fromPrivateKey(
+    new Uint8Array(64).map((_, i) => (200 + i) & 0xff),
+  );
+  const ownerHash = ownerIdentity.identityHash;
+  const aliceHash = identityBytes(1);
+  const bobHash = identityBytes(4);
+  const base = await mkdtemp(join(tmpdir(), "rrcp-multi-"));
+  const cleanup = () => rm(base, { recursive: true, force: true });
+
+  async function makeNode(name, identityHash) {
+    const spool = new Spool(join(base, `spool-${name}`), nodeFs);
+    /** @type {Record<string, ShareMount>} */
+    const mounts = {};
+    for (const share of ["notes", "books"]) {
+      const shareRoot = join(base, `${name}-${share}`);
+      await mkdir(shareRoot, { recursive: true });
+      const index = new SyncIndex(share, shareRoot, name);
+      const engine = new SyncEngine(index, shareRoot, nodeFs, NOW);
+      const authority = new ShareAuthority(share, ownerIdentity, SALT, hlcClock());
+      mounts[share] = new ShareMount(engine, authority);
+    }
+    const policy = new SharePolicy(
+      ownerHash,
+      SALT,
+      await ownerIdentity.getPublicKey(),
+    );
+    const handlers = buildHandlers(mounts, spool, identityHash, { now: NOW });
+    const dispatcher = new Dispatcher(spool, policy, handlers, NOW);
+    return { spool, mounts, dispatcher };
+  }
+
+  let jobCounter = 0;
+  try {
+    const alice = await makeNode("alice", aliceHash);
+    const bob = await makeNode("bob", bobHash);
+
+    // local edits in distinct paths, in both shares, on both sides
+    const edits = [
+      [alice.mounts.notes, "alice-note.md", "alice note"],
+      [bob.mounts.notes, "bob-note.md", "bob note"],
+      [alice.mounts.books, "alice-book.md", "alice book"],
+      [bob.mounts.books, "bob-book.md", "bob book"],
+    ];
+    for (const [mount, path, text] of edits) {
+      await writeFile(join(mount.engine.root, path), text);
+      await utimes(join(mount.engine.root, path), T0, T0);
+      await mount.engine.scan();
+    }
+
+    // alice announces both shares toward bob
+    for (const mount of Object.values(alice.mounts)) {
+      await alice.spool.enqueue(
+        await manifestEnvelopeFor(mount, aliceHash, bobHash),
+      );
+    }
+
+    async function manifestEnvelopeFor(mount, fromHash, toHash) {
+      const baseSeq = mount.engine.index.seq;
+      mount.engine.index.bumpSeq();
+      jobCounter += 1;
+      return new Envelope(
+        {
+          v: "1",
+          id: jobCounter.toString(16).padStart(8, "0"),
+          grade: "A",
+          src: bytesToHex(fromHash),
+          dst: bytesToHex(toHash),
+          created: String(NOW),
+          ttl: String(DEFAULT_TTL),
+          cmd: "sync-manifest",
+          args: `share=${mount.share} base_seq=${baseSeq} new_seq=${mount.engine.index.seq}`,
+          cap: await mount.authority.mint(RELATION_WRITE, fromHash),
+        },
+        mount.engine.manifestPayload(),
+      );
+    }
+
+    async function exchange(spoolFrom, spoolTo) {
+      let moved = 0;
+      for (const { path } of await spoolFrom.jobs("tx")) {
+        await spoolTo.receive(await readFile(path));
+        await unlink(path);
+        moved += 1;
+      }
+      return moved;
+    }
+
+    for (let round = 0; round < 40; round++) {
+      await alice.dispatcher.processRx({ senderHash: bobHash });
+      await bob.dispatcher.processRx({ senderHash: aliceHash });
+      const moved =
+        (await exchange(alice.spool, bob.spool)) +
+        (await exchange(bob.spool, alice.spool));
+      if (!moved) break;
+    }
+
+    const expected = {
+      notes: ["alice-note.md", "bob-note.md"],
+      books: ["alice-book.md", "bob-book.md"],
+    };
+    for (const [share, paths] of Object.entries(expected)) {
+      const aliceMount = alice.mounts[share];
+      const bobMount = bob.mounts[share];
+      for (const path of paths) {
+        assert.ok(aliceMount.engine.index.entries[path], path);
+        assert.ok(bobMount.engine.index.entries[path], path);
+        assert.deepEqual(
+          aliceMount.engine.index.entries[path].ver,
+          bobMount.engine.index.entries[path].ver,
+        );
+        assert.equal(
+          (await readFile(join(aliceMount.engine.root, path))).toString(),
+          (await readFile(join(bobMount.engine.root, path))).toString(),
+        );
+      }
+    }
+    assert.deepEqual(await alice.spool.jobs("tx"), []);
+    assert.deepEqual(await bob.spool.jobs("tx"), []);
+
+    // a job for an unmounted share is rejected by the router
+    const ghostAuthority = new ShareAuthority("ghost", ownerIdentity, SALT, hlcClock());
+    const ghost = new Envelope(
+      {
+        v: "1",
+        id: "00000009",
+        grade: "A",
+        src: bytesToHex(aliceHash),
+        dst: bytesToHex(bobHash),
+        created: String(NOW),
+        ttl: String(DEFAULT_TTL),
+        cmd: "sync-manifest",
+        args: "share=ghost",
+        cap: await ghostAuthority.mint(RELATION_WRITE, aliceHash),
+      },
+      new Uint8Array(0),
+    );
+    await bob.spool.receive(ghost.serialize());
+    const receipts = await bob.dispatcher.processRx({ senderHash: aliceHash });
+    assert.equal(receipts[0].status, "rejected");
+    assert.equal(receipts[0].reason, "handler-error");
+    assert.ok(!bob.mounts.ghost);
   } finally {
     await cleanup();
   }

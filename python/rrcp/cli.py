@@ -11,6 +11,7 @@ the full bidirectional §6.2 verb flow.
 
 import argparse
 import os
+import re
 import sys
 import time
 import uuid
@@ -33,9 +34,82 @@ from .sync.index import SyncIndex
 
 DEFAULT_TTL = 604800  #: one week (§3.1)
 
+#: Share names are slugs — they are Dacar object labels (``rrcp:sync:<share>``).
+_SHARE_NAME_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z_-]*$")
 
-def build_handlers(engine, spool, authority, identity_hash, ttl=DEFAULT_TTL, now=None):
+
+class ShareMount:
+    """One §6 named share wired into a daemon: its sync engine, the cap
+    authority used to mint (or replay provisioned) tokens for it, and the
+    proactive peer destination hash (bytes, or None for a passive node).
+    """
+
+    def __init__(self, engine, authority, peer=None):
+        self.engine = engine
+        self.authority = authority
+        self.peer = peer
+
+    @property
+    def share(self):
+        return self.engine.index.share
+
+
+def parse_share_config(path):
+    """Parse a multi-share daemon config: ``[share:NAME]`` INI sections.
+
+    Only share sections are allowed (anything else is a configuration
+    error — this file is exclusively a share list). Options per share:
+    ``root`` (required, ``~`` expanded), ``peer`` (transport destination
+    hash hex, overriding the global ``--peer``), ``max_file_bytes``, and
+    ``ignore`` (space-separated fnmatch patterns, §6.1). Share names are
+    slugs — they are Dacar object labels.
+
+    Returns ``{share: options}`` in file order.
+    """
+    import configparser
+
+    from .sync.index import ShareIndexError
+
+    parser = configparser.ConfigParser()
+    try:
+        with open(path) as handle:
+            parser.read_file(handle, source=path)
+    except (OSError, configparser.Error) as exc:
+        raise ValueError(f"unreadable share config {path}: {exc}") from exc
+    shares = {}
+    for section in parser.sections():
+        if not section.startswith("share:"):
+            raise ValueError(f"unexpected section [{section}] in {path}: only [share:NAME]")
+        name = section[len("share:") :]
+        if not name or not _SHARE_NAME_RE.match(name):
+            raise ValueError(f"malformed share name {name!r} in {path}: slugs only")
+        if name in shares:
+            raise ValueError(f"duplicate share {name!r} in {path}")
+        options = dict(parser.items(section))
+        if not options.get("root"):
+            raise ValueError(f"share {name!r} in {path} is missing root")
+        if "peer" in options:
+            try:
+                peer = bytes.fromhex(options["peer"])
+            except ValueError:
+                raise ValueError(f"share {name!r} peer must be hex in {path}") from None
+            if len(peer) != 16:
+                raise ValueError(f"share {name!r} peer must be a 32-hex-char hash in {path}")
+        if "max_file_bytes" in options and not options["max_file_bytes"].isdigit():
+            raise ValueError(f"share {name!r} max_file_bytes must be an integer in {path}")
+        shares[name] = options
+    if not shares:
+        raise ValueError(f"no [share:NAME] sections in {path}")
+    return shares
+
+
+def build_handlers(mounts, spool, identity_hash, ttl=DEFAULT_TTL, now=None):
     """Return the allowlisted §6.2 handlers wired to reply-job enqueueing.
+
+    *mounts* maps share name to :class:`ShareMount`. Handlers route by
+    the envelope's ``share`` arg — the §6 named-share dispatch: an
+    unknown share is rejected, and the §5 Dacar authorization has
+    already evaluated the job against the claimed ``rrcp:sync:<share>``.
 
     Reply jobs (sync-pull, sync-delta answers) are addressed to the
     *sender's transport destination hash* when the convergence layer
@@ -53,7 +127,7 @@ def build_handlers(engine, spool, authority, identity_hash, ttl=DEFAULT_TTL, now
             return int(now())
         return int(now)
 
-    def enqueue(cmd, grade, payload, relation, dst_hash):
+    def enqueue(mount, cmd, grade, payload, relation, dst_hash):
         created = _time()
         envelope = Envelope(
             {
@@ -65,8 +139,8 @@ def build_handlers(engine, spool, authority, identity_hash, ttl=DEFAULT_TTL, now
                 "created": str(created),
                 "ttl": str(ttl),
                 "cmd": cmd,
-                "args": f"share={engine.index.share}",
-                "cap": authority.mint(relation, identity_hash),
+                "args": f"share={mount.engine.index.share}",
+                "cap": mount.authority.mint(relation, identity_hash),
             },
             payload,
         )
@@ -78,46 +152,48 @@ def build_handlers(engine, spool, authority, identity_hash, ttl=DEFAULT_TTL, now
             return context["sender_destination_hash"]
         return bytes.fromhex(envelope.fields["src"])
 
-    def require_own_share(args):
-        """Reject jobs whose ``share`` arg names a share this node does not mount.
+    def mount_for(args):
+        """Route a job to its mounted share, rejecting unknown ones.
 
-        The dispatcher authorizes against the object the *envelope* claims
-        (``rrcp:sync:<share>``), so a peer with a legitimate write grant on
-        one share could otherwise push into a different share this node
-        happens to mount. Handlers are bound to one share each, so a
-        mismatched job must never run against local state.
+        The dispatcher authorizes against the object the *envelope*
+        claims (``rrcp:sync:<share>``), so a peer with a legitimate
+        write grant on one mounted share could otherwise push into a
+        different mounted share. Every job must name a share this node
+        actually mounts.
         """
         claimed = args.get("share")
-        if claimed != engine.index.share:
-            raise ValueError(
-                f"share mismatch: this node mounts {engine.index.share!r},"
-                f" not {claimed!r}"
-            )
+        mount = mounts.get(claimed)
+        if mount is None:
+            mounted = ", ".join(sorted(mounts)) or "none"
+            raise ValueError(f"share mismatch: this node mounts {mounted}, not {claimed!r}")
+        return mount
 
     def sync_manifest(envelope, args, context=None):
-        require_own_share(args)
+        mount = mount_for(args)
+        engine = mount.engine
         decision = engine.receive_manifest(envelope.payload)
         reply_to = sender_destination(envelope, context)
         if decision.pull:
             pull_payload = ("\n".join(decision.pull) + "\n").encode()
-            enqueue("sync-pull", "A", pull_payload, RELATION_READ, reply_to)
+            enqueue(mount, "sync-pull", "A", pull_payload, RELATION_READ, reply_to)
         if decision.delta:
-            enqueue("sync-delta", "G", decision.delta, RELATION_WRITE, reply_to)
+            enqueue(mount, "sync-delta", "G", decision.delta, RELATION_WRITE, reply_to)
         if not args.get("no_ack"):
             # answer with our own manifest so the sender discovers local-
             # only edits; flagged no_ack=1 so the exchange terminates
             reply = manifest_envelope(
-                engine, authority, identity_hash, reply_to, now=_time()
+                engine, mount.authority, identity_hash, reply_to, now=_time()
             )
             reply.fields["args"] += " no_ack=1"
             spool.enqueue(reply)
 
     def sync_pull(envelope, args, context=None):
-        require_own_share(args)
+        mount = mount_for(args)
         paths = [path for path in envelope.payload.decode("utf-8").split("\n") if path]
-        delta = engine.build_pull_delta(paths)
+        delta = mount.engine.build_pull_delta(paths)
         if delta:
             enqueue(
+                mount,
                 "sync-delta",
                 "G",
                 delta,
@@ -126,8 +202,8 @@ def build_handlers(engine, spool, authority, identity_hash, ttl=DEFAULT_TTL, now
             )
 
     def sync_delta(envelope, args, context=None):
-        require_own_share(args)
-        engine.apply_delta(envelope.payload)
+        mount = mount_for(args)
+        mount.engine.apply_delta(envelope.payload)
 
     return {
         "sync-manifest": sync_manifest,
@@ -136,66 +212,123 @@ def build_handlers(engine, spool, authority, identity_hash, ttl=DEFAULT_TTL, now
     }
 
 
-def build_owner_material(args, identity_hash, share):
-    """Resolve owner credentials from either ``--owner-key`` (an RNS
-    identity file, minting its own grants) or ``--owner-public-key`` plus
-    provisioned ``--cap`` tokens (a peer that holds only grants).
+def build_authorities(args, identity_hash, share_names):
+    """Resolve per-share cap authorities from either ``--owner-key`` (an
+    RNS identity file, minting its own grants) or ``--owner-public-key``
+    plus provisioned ``--cap`` tokens (a peer that holds only grants).
 
-    Returns ``(authority, owner_hash, owner_public_key)``; *authority*
-    satisfies the :class:`~rrcp.auth.ShareAuthority` minting interface in
-    both modes.
+    ``--cap`` provisions are share-labeled (``notes/write=TOKEN``);
+    unlabeled provisions (``write=TOKEN``) are only accepted when
+    exactly one share is mounted. Returns ``(authorities, owner_hash,
+    owner_public_key)`` where *authorities* maps share name to an object
+    satisfying the :class:`~rrcp.auth.ShareAuthority` minting interface.
     """
     salt = bytes.fromhex(args.salt)
     if args.owner_key:
         owner_identity, owner_hash = load_owner(args.owner_key)
-        authority = ShareAuthority(share, owner_identity, salt=salt)
-        return authority, owner_hash, owner_identity.sig_pub_bytes
+        authorities = {
+            share: ShareAuthority(share, owner_identity, salt=salt)
+            for share in share_names
+        }
+        return authorities, owner_hash, owner_identity.sig_pub_bytes
+    unlabeled, labeled = parse_caps(getattr(args, "cap", None))
     owner_public_key = bytes.fromhex(args.owner_public_key)
+    # --owner-public-key is the full 64-byte RNS public key (so the issuer
+    # hash is derivable); the keyring pins its Ed25519 half
     owner_hash = owner_hash_from_public_key(owner_public_key)
-    authority = ProvisionedCaps(
-        owner_hash,
-        salt,
-        owner_public_key,
-        identity_hash,
-        share=share,
-        caps=parse_caps(getattr(args, "cap", None)),
-    )
-    return authority, owner_hash, owner_public_key
+    signing_key = owner_public_key[32:]
+    if unlabeled and len(share_names) > 1:
+        raise ValueError(
+            "unlabeled --cap tokens are ambiguous with multiple shares;"
+            " label them share/relation=TOKEN"
+        )
+    authorities = {}
+    for share in share_names:
+        caps = dict(labeled.get(share, {}))
+        if unlabeled and len(share_names) == 1:
+            for relation, token in unlabeled.items():
+                caps.setdefault(relation, token)
+        authorities[share] = ProvisionedCaps(
+            owner_hash,
+            salt,
+            signing_key,
+            identity_hash,
+            share=share,
+            caps=caps,
+        )
+    return authorities, owner_hash, signing_key
 
 
-def build_node(args):
-    """Wire spool, engine, dispatcher, and transport from CLI arguments."""
-    import RNS
-
-    from .transport import Transport
-
-    os.makedirs(args.share_root, exist_ok=True)
-    spool = Spool(args.spool)
-    identity = RNS.Identity.from_file(args.identity)
-    authority, owner_hash, owner_public_key = build_owner_material(
-        args, identity.hash, args.share
-    )
-    salt = bytes.fromhex(args.salt)
-    policy = SharePolicy(owner_hash, salt=salt, owner_public_key=owner_public_key)
-    index_path = os.path.join(spool.root, "state", f"sync-{args.share}.ndb")
+def _build_engine(spool, share, root, node_name, max_file_bytes=None):
+    """Load or create one share's index and sync engine (§6.1 state)."""
+    root = os.path.expanduser(root)
+    os.makedirs(root, exist_ok=True)
+    index_path = os.path.join(spool.root, "state", f"sync-{share}.ndb")
     if os.path.exists(index_path):
         with open(index_path) as handle:
             index = SyncIndex.parse(handle.read())
         # the persisted header records the saving node's name; this node's
         # own counter key must be its own --node name
-        index.node = args.node
+        index.node = node_name
     else:
-        index = SyncIndex(share=args.share, root=args.share_root, node=args.node)
-    if args.max_file_bytes is not None:
-        # explicit CLI policy wins over the persisted header, and the next
+        index = SyncIndex(share=share, root=root, node=node_name)
+    if max_file_bytes is not None:
+        # explicit policy wins over the persisted header, and the next
         # persist() records the override
-        index.max_file_bytes = args.max_file_bytes
-    engine = SyncEngine(index, args.share_root, persist_path=index_path)
-    peer_hash = bytes.fromhex(args.peer) if args.peer else None
-    handlers = build_handlers(engine, spool, authority, identity.hash)
+        index.max_file_bytes = max_file_bytes
+    return SyncEngine(index, root, persist_path=index_path)
+
+
+def build_mounts(args, spool, identity_hash):
+    """Wire the share set: from ``--config`` (multi-share) or the
+    ``--share``/``--share-root`` one-share shorthand.
+
+    Returns ``(mounts, owner_hash, owner_public_key)`` where *mounts* is
+    the ``{share: ShareMount}`` map the handlers route over.
+    """
+    if args.config:
+        share_options = parse_share_config(args.config)
+    else:
+        share_options = {args.share: {"root": args.share_root}}
+    share_names = list(share_options)
+    authorities, owner_hash, owner_public_key = build_authorities(
+        args, identity_hash, share_names
+    )
+    default_peer = bytes.fromhex(args.peer) if args.peer else None
+    mounts = {}
+    for share, options in share_options.items():
+        max_file_bytes = options.get("max_file_bytes")
+        if max_file_bytes is not None:
+            max_file_bytes = int(max_file_bytes)
+        elif args.config is None and args.max_file_bytes is not None:
+            max_file_bytes = args.max_file_bytes
+        engine = _build_engine(spool, share, options["root"], args.node, max_file_bytes)
+        if "ignore" in options:
+            engine.index.ignore = tuple(options["ignore"].split(" "))
+        peer = options.get("peer")
+        mounts[share] = ShareMount(
+            engine,
+            authorities[share],
+            peer=bytes.fromhex(peer) if peer else default_peer,
+        )
+    return mounts, owner_hash, owner_public_key
+
+
+def build_node(args):
+    """Wire spool, mounts, dispatcher, and transport from CLI arguments."""
+    import RNS
+
+    from .transport import Transport
+
+    spool = Spool(args.spool)
+    identity = RNS.Identity.from_file(args.identity)
+    mounts, owner_hash, owner_public_key = build_mounts(args, spool, identity.hash)
+    salt = bytes.fromhex(args.salt)
+    policy = SharePolicy(owner_hash, salt=salt, owner_public_key=owner_public_key)
+    handlers = build_handlers(mounts, spool, identity.hash)
     dispatcher = Dispatcher(spool, policy, handlers)
     transport = Transport(identity, spool, dispatcher)
-    return spool, engine, dispatcher, transport, authority, identity, peer_hash
+    return spool, mounts, dispatcher, transport, identity
 
 
 def run_daemon(args):
@@ -206,7 +339,7 @@ def run_daemon(args):
     else:
         RNS.Reticulum()
 
-    spool, engine, dispatcher, transport, authority, identity, peer_hash = build_node(args)
+    spool, mounts, dispatcher, transport, identity = build_node(args)
     transport.announce()
     print(f"rrcpd: announcing {transport.destination_hash.hex()}", file=sys.stderr)
 
@@ -223,35 +356,52 @@ def run_daemon(args):
             if now >= next_seen_prune:
                 spool.prune_seen(int(time.time()))
                 next_seen_prune = now + 3600
-            if peer_hash and not transport.links and now >= next_connect:
-                try:
-                    transport.connect(peer_hash)
-                except ConnectionError as exc:
-                    print(f"rrcpd: {exc}", file=sys.stderr)
+            if now >= next_connect and not transport.links:
+                for mount in mounts.values():
+                    if mount.peer is None:
+                        continue
+                    try:
+                        transport.connect(mount.peer)
+                    except ConnectionError as exc:
+                        print(f"rrcpd: {exc}", file=sys.stderr)
+                    break  # one dial per cycle; connects self-heal
                 next_connect = now + 5
             if transport.links and now >= next_scan:
-                result = engine.scan()
-                if result.changed and peer_hash:
-                    payload = engine.build_push_delta(result.changed)
-                    if payload:
-                        _enqueue_delta(
-                            spool, authority, identity.hash, peer_hash, engine.index.share, payload
+                for mount in mounts.values():
+                    peer_hash = mount.peer
+                    result = mount.engine.scan()
+                    if result.changed and peer_hash:
+                        payload = mount.engine.build_push_delta(result.changed)
+                        if payload:
+                            _enqueue_delta(
+                                spool,
+                                mount.authority,
+                                identity.hash,
+                                peer_hash,
+                                mount.share,
+                                payload,
+                            )
+                            print(
+                                f"rrcpd: queued {len(result.changed)} changed entries"
+                                f" for {mount.share}",
+                                file=sys.stderr,
+                            )
+                    elif result.changed:
+                        print(
+                            f"rrcpd: local changes pending in {mount.share} but no --peer"
+                            " configured; run with --peer to push proactively",
+                            file=sys.stderr,
                         )
-                        print(f"rrcpd: queued {len(result.changed)} changed entries", file=sys.stderr)
-                elif result.changed:
-                    print(
-                        "rrcpd: local changes pending but no --peer configured; "
-                        "run with --peer to push proactively",
-                        file=sys.stderr,
-                    )
-                if peer_hash:
-                    # a periodic manifest keeps both sides discovering
-                    # one-sided changes even without local edits; each
-                    # carries fresh base_seq/new_seq args so §5 replay
-                    # dedup never swallows it
-                    spool.enqueue(
-                        manifest_envelope(engine, authority, identity.hash, peer_hash)
-                    )
+                    if peer_hash:
+                        # a periodic manifest keeps both sides discovering
+                        # one-sided changes even without local edits; each
+                        # carries fresh base_seq/new_seq args so §5 replay
+                        # dedup never swallows it
+                        spool.enqueue(
+                            manifest_envelope(
+                                mount.engine, mount.authority, identity.hash, peer_hash
+                            )
+                        )
                 next_scan = now + args.interval
             if transport.links:
                 for link in list(transport.links):
@@ -320,8 +470,17 @@ def main(argv=None):
         description="RRCP spool scheduler, transport daemon, and execution dispatcher",
     )
     parser.add_argument("--spool", required=True, help="spool directory root")
-    parser.add_argument("--share", required=True, help="share name (Dacar object rrcp:sync:<share>)")
-    parser.add_argument("--share-root", required=True, help="local directory to synchronize")
+    parser.add_argument(
+        "--config",
+        help="multi-share config file with [share:NAME] sections (root required;"
+        " optional peer, max_file_bytes, ignore)",
+    )
+    parser.add_argument(
+        "--share", help="one-share shorthand: share name (Dacar object rrcp:sync:<share>)"
+    )
+    parser.add_argument(
+        "--share-root", help="one-share shorthand: local directory to synchronize"
+    )
     parser.add_argument("--node", required=True, help="this node's name in version vectors")
     parser.add_argument("--identity", required=True, help="RNS Identity file")
     owner = parser.add_mutually_exclusive_group(required=True)
@@ -338,7 +497,8 @@ def main(argv=None):
         action="append",
         default=[],
         metavar="RELATION=TOKEN",
-        help="provisioned grant token (repeat: read=, write=, execute=)",
+        help="provisioned grant token (repeat: read=, write=, execute=,"
+        " or share-labeled like notes/write=)",
     )
     parser.add_argument("--salt", required=True, help="namespace salt (hex)")
     parser.add_argument("--peer", help="peer transport destination hash (hex); enables one-hop sync")
@@ -358,6 +518,12 @@ def main(argv=None):
         bytes.fromhex(args.salt)
     except ValueError:
         parser.error("--salt must be hex")
+    if bool(args.config) == bool(args.share or args.share_root):
+        parser.error("configure shares with either --config or --share/--share-root, not both")
+    if (args.share is None) != (args.share_root is None):
+        parser.error("--share and --share-root go together")
+    if args.config and args.max_file_bytes is not None:
+        parser.error("--max-file-bytes is a one-share shorthand; set max_file_bytes per share in the config")
     if args.owner_public_key:
         try:
             owner_public_key = bytes.fromhex(args.owner_public_key)

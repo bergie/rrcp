@@ -15,7 +15,7 @@ import uuid
 
 from rrcp import Dispatcher, Envelope, SharePolicy, Spool
 from rrcp.auth import RELATION_READ, RELATION_WRITE, ProvisionedCaps, ShareAuthority
-from rrcp.cli import DEFAULT_TTL, build_handlers
+from rrcp.cli import DEFAULT_TTL, ShareMount, build_handlers
 from rrcp.sync.engine import SyncEngine
 from rrcp.sync.index import FileEntry, SyncIndex
 
@@ -52,7 +52,9 @@ def make_node(name, owner_identity, owner_hash, identity_hash, seed_dir, authori
     policy = SharePolicy(
         owner_hash, salt=SALT, owner_public_key=owner_identity.sig_pub_bytes
     )
-    handlers = build_handlers(engine, spool, authority, identity_hash, now=T0 + 60)
+    handlers = build_handlers(
+        {engine.index.share: ShareMount(engine, authority)}, spool, identity_hash, now=T0 + 60
+    )
     dispatcher = Dispatcher(spool, policy, handlers, now=T0 + 60)
     return spool, engine, dispatcher
 
@@ -174,7 +176,7 @@ class HandlerConvergenceTests(unittest.TestCase):
             engine_b.manifest_payload(),
         )
         handlers = build_handlers(
-            engine_b, spool_b, authority, bob_hash, now=T0 + 60
+            {"notes": ShareMount(engine_b, authority)}, spool_b, bob_hash, now=T0 + 60
         )
         handlers["sync-manifest"](manifest, {"share": "notes"})
         # bob has nothing new, but the ghost path alice announced would be
@@ -224,7 +226,7 @@ class HandlerConvergenceTests(unittest.TestCase):
         from rrcp.auth import RELATION_WRITE
 
         handlers = build_handlers(
-            engine_b, spool_b, authority, bob_hash, now=T0 + 60
+            {"notes": ShareMount(engine_b, authority)}, spool_b, bob_hash, now=T0 + 60
         )
         manifest = Envelope(
             {

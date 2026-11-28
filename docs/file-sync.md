@@ -183,7 +183,33 @@ rrcpd --spool spool-c --share notes --share-root ~/notes-c \
 
 `--cap` labels each token with the relation it grants (`read`, `write`, or `execute` for remote-execution commands like `rss-fetch`); at startup the daemon verifies every share-relation token against the pinned owner key and checks it actually grants this node on the share, so a mistyped or stale token fails fast instead of producing jobs every receiver rejects. Grant/revocation propagation through the mesh is future work — until then, revoked tokens must be re-provisioned by restarting the affected node without them.
 
-The JS port is a browser-portable library (injectable filesystem adapter, `@reticulum/*` transport): `javascript/src/` mirrors the Python modules one-to-one and cross-language parity is enforced by fixtures. For Node.js daemon-style usage, mirror the wiring in `javascript/test/interop.test.js` — it boots `Reticulum`, creates the transport, wires `buildHandlers` into a `Dispatcher`, and syncs with a real Python peer over an RNS TCP link (that test is the python↔js interop proof).
+## Multiple shares
+
+One daemon can sync several folder hierarchies over a single identity, destination, and spool — no per-share processes or identities. Declare the share set in a config file with `[share:NAME]` sections; `root` is required, and `peer`, `max_file_bytes`, and `ignore` are per-share options (the global `--peer` is the default):
+
+```ini
+[share:notes]
+root = ~/notes
+peer = 096f0e32eff4d7d050690ce5a29eec70
+
+[share:rngit-lilleoe]
+root = ~/lilleoe
+max_file_bytes = 1048576
+ignore = *.draft target/
+```
+
+```sh
+rrcpd --spool spool-a --config rrcpd.conf \
+      --node tdeck --identity node-a.identity \
+      --owner-key owner.identity --salt <salt-hex> \
+      --rns-config rns-a --interval 15
+```
+
+Every job names its share, and the §5 Dacar authorization evaluates against the claimed `rrcp:sync:<share>` — each share keeps its own caps, version vectors (`state/sync-<share>.ndb`), and (optionally) its own peer. A job naming a share the node does not mount is rejected outright, so a peer granted on one share cannot push into another mounted share. Peers holding provisioned grants label their tokens per share (`--cap notes/write=<token> --cap books/write=<token>`); unlabeled tokens are only accepted when a single share is mounted. The `--share`/`--share-root` flags remain the one-share shorthand and cannot be combined with `--config`.
+
+## JavaScript implementation
+
+The JS port is a browser-portable library (injectable filesystem adapter, `@reticulum/*` transport): `javascript/src/` mirrors the Python modules one-to-one and cross-language parity is enforced by fixtures. For Node.js daemon-style usage, mirror the wiring in `javascript/test/interop.test.js` — it boots `Reticulum`, creates the transport, wires `buildHandlers` into a `Dispatcher`, and syncs with a real Python peer over an RNS TCP link (that test is the python↔js interop proof). Its `buildHandlers` routes by share over a `ShareMount` map, exactly like the Python daemon.
 
 ## Troubleshooting
 
