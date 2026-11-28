@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Security fix (§5, §8): sync-verb handlers now reject jobs whose `share` arg names a share the node does not mount (both implementations). Previously a peer with a legitimate write grant on one share could push a delta, or pull files, under a different share's name: the dispatcher authorized the claimed Dacar object (`rrcp:sync:<claimed>`), but handlers always ran against the single mounted engine. Mismatched jobs are rejected as `handler-error` and never touch local state.
 - Repository structured for multi-language reference implementations of SPEC.md, following the Dacar repository layout: canonical Python package and a JavaScript ESM port, with a C++ (microReticulum) port planned.
 - Core protocol slice in both Python and JavaScript: priority grades and ordering (§2.1, §2.2), envelope wire format codec with SHA-256 payload verification (§3), and crash-safe spool directory handling with atomic-rename state transitions, expiry purging, custody moves, and seen/ replay markers (§2, §4.2, §5).
 - Makefile test runner and GitHub Actions workflow running `make install && make test` across both implementations.

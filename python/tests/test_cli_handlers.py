@@ -10,13 +10,14 @@ a single link until both sides converge, all under Dacar enforcement.
 import os
 import tempfile
 import unittest
+import uuid
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from rrcp import Dispatcher, SharePolicy, Spool
-from rrcp.auth import ShareAuthority
-from rrcp.cli import build_handlers
+from rrcp import Dispatcher, Envelope, SharePolicy, Spool
+from rrcp.auth import RELATION_WRITE, ShareAuthority
+from rrcp.cli import DEFAULT_TTL, build_handlers
 from rrcp.sync.engine import SyncEngine
 from rrcp.sync.index import FileEntry, SyncIndex
 
@@ -255,6 +256,46 @@ class HandlerConvergenceTests(unittest.TestCase):
         handlers["sync-manifest"](ack, {"share": "notes", "no_ack": "1"})
         after = [os.path.basename(path) for _, path in spool_b.jobs("tx")]
         self.assertEqual(after, before)
+
+    def test_share_mismatched_job_never_touches_the_mounted_share(self):
+        # a peer with a legitimate write grant on share "books" must not
+        # be able to push into the "notes" share a node happens to mount:
+        # the dispatcher authorizes the claimed object (rrcp:sync:books,
+        # which evaluates ALLOW), so the handlers themselves must refuse
+        # to run against a different share's local state
+        owner_key, owner_pem, owner_hash = _owner()
+        alice_hash = _identity(1)
+        bob_hash = _identity(4)
+        base = tempfile.mkdtemp(prefix="rrcp-share-")
+        self.addCleanup(
+            lambda: __import__("shutil").rmtree(base, ignore_errors=True)
+        )
+        spool_b, engine_b, dispatcher_b = make_node(
+            "bob", owner_key, owner_pem, owner_hash, bob_hash, base
+        )
+        books_authority = ShareAuthority("books", owner_key, owner_hash, salt=SALT)
+        envelope = Envelope(
+            {
+                "v": "1",
+                "id": uuid.uuid4().hex[:8],
+                "grade": "G",
+                "src": alice_hash.hex(),
+                "dst": bob_hash.hex(),
+                "created": str(T0 + 60),
+                "ttl": str(DEFAULT_TTL),
+                "cmd": "sync-delta",
+                "args": "share=books",
+                "cap": books_authority.mint(RELATION_WRITE, alice_hash),
+            },
+            b"not really a delta",
+        )
+        spool_b.receive(envelope.serialize())
+        receipts = dispatcher_b.process_rx(sender_hash=alice_hash)
+        self.assertEqual(receipts[0].status, "rejected")
+        self.assertEqual(receipts[0].reason, "handler-error")
+        # nothing was applied to the mounted share
+        self.assertEqual(engine_b.index.entries, {})
+        self.assertEqual(os.listdir(engine_b.root), [])
 
 
 if __name__ == "__main__":

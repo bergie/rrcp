@@ -260,3 +260,61 @@ test("daemon-issued reply jobs carry the correct cap relations", async () => {
     await cleanup();
   }
 });
+
+test("share-mismatched jobs never touch the mounted share", async () => {
+  // a peer with a legitimate write grant on share "books" must not be
+  // able to push into the "notes" share a node happens to mount: the
+  // dispatcher authorizes the claimed object (rrcp:sync:books, which
+  // evaluates ALLOW), so the handlers themselves must refuse to run
+  // against a different share's local state
+  const ownerIdentity = await Identity.fromPrivateKey(
+    new Uint8Array(64).map((_, i) => (200 + i) & 0xff),
+  );
+  const ownerHash = ownerIdentity.identityHash;
+  const aliceHash = identityBytes(1);
+  const bobHash = identityBytes(4);
+  const base = await mkdtemp(join(tmpdir(), "rrcp-share-"));
+  const cleanup = () => rm(base, { recursive: true, force: true });
+  try {
+    const bob = await makeNode(
+      "bob",
+      ownerIdentity,
+      ownerHash,
+      bobHash,
+      base,
+    );
+    const booksAuthority = new ShareAuthority(
+      "books",
+      ownerIdentity,
+      ownerHash,
+      SALT,
+      hlcClock(),
+    );
+    const envelope = new Envelope(
+      {
+        v: "1",
+        id: "0000000f",
+        grade: "G",
+        src: bytesToHex(aliceHash),
+        dst: bytesToHex(bobHash),
+        created: String(NOW),
+        ttl: String(DEFAULT_TTL),
+        cmd: "sync-delta",
+        args: "share=books",
+        cap: await booksAuthority.mint(RELATION_WRITE, aliceHash),
+      },
+      new TextEncoder().encode("not really a delta"),
+    );
+    await bob.spool.receive(envelope.serialize());
+    const receipts = await bob.dispatcher.processRx({
+      senderHash: aliceHash,
+    });
+    assert.equal(receipts[0].status, "rejected");
+    assert.equal(receipts[0].reason, "handler-error");
+    // nothing was applied to the mounted share
+    assert.deepEqual(Object.keys(bob.index.entries), []);
+    assert.deepEqual(await nodeFs.readdir(bob.engine.root), []);
+  } finally {
+    await cleanup();
+  }
+});

@@ -30,6 +30,26 @@ function senderDestination(envelope, context) {
 }
 
 /**
+ * Reject jobs whose `share` arg names a share this node does not mount.
+ * The dispatcher authorizes against the object the *envelope* claims
+ * (`rrcp:sync:<share>`), so a peer with a legitimate write grant on one
+ * share could otherwise push into a different share this node happens to
+ * mount. Handlers are bound to one share each, so a mismatched job must
+ * never run against local state.
+ *
+ * @param {Record<string, string>} args
+ * @param {import('./sync/engine.js').SyncEngine} engine
+ */
+function requireOwnShare(args, engine) {
+  const claimed = args.share;
+  if (claimed !== engine.index.share) {
+    throw new Error(
+      `share mismatch: this node mounts ${engine.index.share}, not ${claimed}`,
+    );
+  }
+}
+
+/**
  * Build one sync-manifest job toward `peerHash`, bumping the share seq
  * (mirrors python/rrcp/cli.py manifest_envelope).
  *
@@ -121,6 +141,7 @@ export function buildHandlers(
      * @param {Record<string, string>} _args
      */
     "sync-manifest": async (envelope, args, context) => {
+      requireOwnShare(args, engine);
       const decision = await engine.receiveManifest(envelope.payload);
       const replyTo = senderDestination(envelope, context);
       if (decision.pull.length) {
@@ -156,7 +177,8 @@ export function buildHandlers(
      * @param {any} envelope
      * @param {Record<string, string>} _args
      */
-    "sync-pull": async (envelope, _args, context) => {
+    "sync-pull": async (envelope, args, context) => {
+      requireOwnShare(args, engine);
       const paths = new TextDecoder()
         .decode(envelope.payload)
         .split("\n")
@@ -177,7 +199,8 @@ export function buildHandlers(
      * @param {any} envelope
      * @param {Record<string, string>} _args
      */
-    "sync-delta": async (envelope, _args, _context) => {
+    "sync-delta": async (envelope, args, _context) => {
+      requireOwnShare(args, engine);
       await engine.applyDelta(envelope.payload);
     },
   };
