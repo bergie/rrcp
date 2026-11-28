@@ -39,6 +39,7 @@
 
 ### Fixed
 
+- The JavaScript envelope codec and spool are now browser-portable, as the repository's isomorphic-git-style contract requires: the in-tree synchronous SHA-256 replaces `node:crypto`, byte handling uses plain `Uint8Array` operations instead of `Buffer`, and spool paths go through the portable `joinPath` helper instead of `node:path`. Only the Node filesystem adapter (by design) keeps Node built-ins.
 - `rss-feed` parsing refuses documents containing a DTD: RSS/Atom feeds never need one, and this closes `xml.etree`'s entity-expansion ("billion laughs") exposure on the internet-facing gateway for expat builds predating the built-in amplification limits.
 - Dead code: duplicated `return` in the sync engine's `apply_delta` and a duplicated `_remote_destination_hash` method in the Python transport.
 - The Python dispatcher serializes concurrent `process_rx()` runs with a lock. RNS invokes request/resource callbacks on their own threads, so an inbound small job and a concluding Resource could previously race over the same `rx/` files (double handler execution, duplicate reply jobs, removal races).

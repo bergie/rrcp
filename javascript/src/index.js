@@ -32,6 +32,7 @@ export {
   EnvelopeError,
   FIELD_ORDER,
   KNOWN_FLAGS,
+  MAX_ENVELOPE_BYTES,
   PROTOCOL_VERSION,
   parse,
   REQUIRED_FIELDS,
@@ -44,4 +45,4 @@ export {
   STANDARD_GRADES,
 } from "./grades.js";
 export { sha256Hex } from "./sha256.js";
-export { Spool, SpoolError } from "./spool.js";
+export { SEEN_HORIZON_SECONDS, Spool, SpoolError } from "./spool.js";

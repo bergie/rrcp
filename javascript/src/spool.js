@@ -9,9 +9,9 @@
 // Filesystem access goes through the injectable FS contract
 // (`src/fs/node.js`) so the spool also runs in browsers.
 
-import { join } from "node:path";
 import { EnvelopeError, MAX_ENVELOPE_BYTES, parse } from "./envelope.js";
 import { nodeFs } from "./fs/node.js";
+import { joinPath } from "./paths.js";
 
 const SEEN_RE = /^([0-9a-f]{64}|[0-9a-f]{32}-[0-9a-f]{8})$/;
 
@@ -50,7 +50,7 @@ export class Spool {
     this.fs = fs;
     this.#ready = Promise.all(
       DIRECTORIES.map((name) =>
-        fs.mkdir(join(root, name), { recursive: true }),
+        fs.mkdir(joinPath(root, name), { recursive: true }),
       ),
     ).then(() => undefined);
   }
@@ -70,8 +70,8 @@ export class Spool {
    */
   async enqueue(envelope) {
     await this.ready;
-    const staging = join(this.root, "tmp", envelope.filename);
-    const destination = join(this.root, "tx", envelope.filename);
+    const staging = joinPath(this.root, "tmp", envelope.filename);
+    const destination = joinPath(this.root, "tx", envelope.filename);
     if (await exists(this.fs, destination)) {
       throw new SpoolError(`job already queued: ${envelope.filename}`);
     }
@@ -92,11 +92,11 @@ export class Spool {
     if (!QUEUES.includes(queue)) {
       throw new SpoolError(`not a job queue: ${queue}`);
     }
-    const directory = join(this.root, queue);
+    const directory = joinPath(this.root, queue);
     const jobs = [];
     for (const name of (await this.fs.readdir(directory)).slice().sort()) {
       if (!name.endsWith(".rrcp")) continue;
-      const path = join(directory, name);
+      const path = joinPath(directory, name);
       jobs.push({ envelope: parse(await this.fs.readFile(path)), path });
     }
     return jobs;
@@ -141,9 +141,9 @@ export class Spool {
     }
     const envelope = parse(data);
     await this.ready;
-    const staging = join(this.root, "tmp", envelope.filename);
+    const staging = joinPath(this.root, "tmp", envelope.filename);
     await this.writeSynced(staging, data);
-    const destination = join(this.root, "rx", envelope.filename);
+    const destination = joinPath(this.root, "rx", envelope.filename);
     await this.fs.rename(staging, destination);
     await this.syncDir("rx");
     return envelope;
@@ -157,11 +157,11 @@ export class Spool {
    */
   async toCustody(envelope) {
     await this.ready;
-    const source = join(this.root, "tx", envelope.filename);
+    const source = joinPath(this.root, "tx", envelope.filename);
     if (!(await exists(this.fs, source))) {
       throw new SpoolError(`no such tx/ job: ${envelope.filename}`);
     }
-    const destination = join(this.root, "custody", envelope.filename);
+    const destination = joinPath(this.root, "custody", envelope.filename);
     await this.fs.rename(source, destination);
     await this.syncDir("custody");
     return destination;
@@ -178,17 +178,17 @@ export class Spool {
    */
   async retryFromCustody(envelope) {
     await this.ready;
-    const source = join(this.root, "custody", envelope.filename);
+    const source = joinPath(this.root, "custody", envelope.filename);
     if (!(await exists(this.fs, source))) {
       throw new SpoolError(`no such custody/ job: ${envelope.filename}`);
     }
     const data = await this.fs.readFile(source);
     const queued = parse(data);
-    const destination = join(this.root, "tx", queued.filename);
+    const destination = joinPath(this.root, "tx", queued.filename);
     if (await exists(this.fs, destination)) {
       return destination;
     }
-    const staging = join(this.root, "tmp", queued.filename);
+    const staging = joinPath(this.root, "tmp", queued.filename);
     await this.writeSynced(staging, data);
     await this.fs.rename(staging, destination);
     await this.syncDir("tx");
@@ -203,7 +203,7 @@ export class Spool {
    */
   async hasSeen(marker) {
     validateSeenMarker(marker);
-    return exists(this.fs, join(this.root, "seen", marker));
+    return exists(this.fs, joinPath(this.root, "seen", marker));
   }
 
   /**
@@ -217,7 +217,7 @@ export class Spool {
   async markSeen(marker) {
     await this.ready;
     validateSeenMarker(marker);
-    const path = join(this.root, "seen", marker);
+    const path = joinPath(this.root, "seen", marker);
     await this.fs.writeFile(path, new Uint8Array(0));
     return path;
   }
@@ -234,10 +234,10 @@ export class Spool {
    */
   async pruneSeen(now, horizon = SEEN_HORIZON_SECONDS) {
     await this.ready;
-    const seenDir = join(this.root, "seen");
+    const seenDir = joinPath(this.root, "seen");
     const expired = [];
     for (const name of (await this.fs.readdir(seenDir)).slice().sort()) {
-      const path = join(seenDir, name);
+      const path = joinPath(seenDir, name);
       let mtimeMs;
       try {
         mtimeMs = (await this.fs.stat(path)).mtimeMs;
@@ -271,7 +271,7 @@ export class Spool {
    */
   async syncDir(name) {
     if (this.fs.sync) {
-      await this.fs.sync(join(this.root, name)).catch(() => {});
+      await this.fs.sync(joinPath(this.root, name)).catch(() => {});
     }
   }
 }

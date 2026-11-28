@@ -5,9 +5,12 @@
 // transport provide encryption and integrity over active links, so the
 // header stays inspectable at rest while the `cap` field carries the
 // cryptographic provenance token.
+//
+// This codec is browser-portable: byte handling uses plain Uint8Array
+// operations and hashing goes through the in-tree synchronous SHA-256.
 
-import { createHash } from "node:crypto";
 import { isValidGrade } from "./grades.js";
+import { sha256Hex } from "./sha256.js";
 
 /** Wire protocol version (SPEC.md §3.1 `v`). */
 export const PROTOCOL_VERSION = 1;
@@ -56,6 +59,8 @@ const ASCII_RE = /^[\x20-\x7e]*$/;
 
 /** An `.rrcp` envelope is malformed or fails validation. */
 export class EnvelopeError extends Error {}
+
+const ENCODER = new TextEncoder();
 
 /**
  * Upper bound on ingestible envelope size (header + payload). This is a
@@ -138,7 +143,7 @@ export class Envelope {
   /** @returns {string} Payload digest hex, empty for a 0-byte payload. */
   sha256() {
     if (!this.payload.length) return "";
-    return createHash("sha256").update(this.payload).digest("hex");
+    return sha256Hex(this.payload);
   }
 
   /** @returns {Uint8Array} Full wire representation (header, blank line, payload). */
@@ -162,7 +167,7 @@ export class Envelope {
       lines.push(`${key}=${value}`);
     }
 
-    const header = Buffer.from(lines.join("\n"), "latin1");
+    const header = ENCODER.encode(lines.join("\n"));
     const wire = new Uint8Array(header.length + 2 + this.payload.length);
     wire.set(header, 0);
     wire.set([0x0a, 0x0a], header.length);
@@ -189,24 +194,36 @@ function validateHeaderValue(key, value) {
  * {@link EnvelopeError} on malformed headers, missing required fields, or
  * a `sha256` digest that does not match the payload.
  *
- * @param {Uint8Array|Buffer} data
+ * @param {Uint8Array} data
  * @returns {Envelope}
  */
 export function parse(data) {
   if (typeof data === "string") {
     throw new EnvelopeError("envelope data must be bytes");
   }
-  const bytes = Buffer.from(data);
+  const bytes = data instanceof Uint8Array ? data : Uint8Array.from(data);
 
-  const sep = bytes.indexOf("\n\n");
+  // locate the \n\n separator between header block and payload
+  let sep = -1;
+  for (let i = 0; i + 1 < bytes.length; i++) {
+    if (bytes[i] === 0x0a && bytes[i + 1] === 0x0a) {
+      sep = i;
+      break;
+    }
+  }
   const headerBlob = sep === -1 ? bytes : bytes.subarray(0, sep);
-  const payload = sep === -1 ? Buffer.alloc(0) : bytes.subarray(sep + 2);
+  const payload = sep === -1 ? new Uint8Array(0) : bytes.subarray(sep + 2);
+
+  // header bytes are ASCII (validated below); decode byte-per-byte so
+  // no platform decoder can reinterpret high bytes before the check
+  let headerText = "";
+  for (const byte of headerBlob) headerText += String.fromCharCode(byte);
 
   /** @type {Record<string, string>} */
   const fields = {};
   /** @type {Record<string, string>} */
   const extras = {};
-  for (const rawLine of headerBlob.toString("latin1").split("\n")) {
+  for (const rawLine of headerText.split("\n")) {
     if (!rawLine) continue;
     if (!ASCII_RE.test(rawLine)) {
       throw new EnvelopeError("header must be ASCII");
