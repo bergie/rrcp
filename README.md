@@ -1,0 +1,40 @@
+# RRCP — Reticulum-to-Reticulum Copy
+
+A delay-tolerant, priority-graded store-and-forward spooling and remote execution protocol for the [Reticulum](https://reticulum.network) Network Stack.
+
+RRCP borrows the proven patterns of [UUCP](https://wikipedia.org/wiki/UUCP) (priority grades `0`/`A`/`G`/`W`, bearer-aware link policies, remote execution), [NNCP](https://www.nncpgo.org/) (self-contained spool envelopes, replay protection, sneakernet portability), and [DTN Bundle Protocol v7](https://www.rfc-editor.org/rfc/rfc9171.html) (per-envelope TTL, hop-by-hop custody, resumable transfer) and applies them to modern mesh use: file transfer, folder sync, and remote commands over intermittent bearers like LoRa, BLE, and Wi-Fi — as well as direct TCP links whenever a path happens to be up.
+
+The full wire format, spool layout, sync protocol, and authorization rules are specified in [`SPEC.md`](SPEC.md), which is the single normative document for all implementations.
+
+## Implementations
+
+| Language | Path | Role |
+|----------|------|------|
+| Python   | [`python/`](python/) | Canonical reference implementation (`rrcpd` daemon, RNS transport) |
+| JavaScript | [`javascript/`](javascript/) | Portable ESM port (browser-compatible via injectable filesystem adapters) |
+| C++ | `cpp/` (planned) | microReticulum-class MCU nodes |
+
+Python is the interoperability reference: other ports ensure byte-level wire compatibility with it across grades, envelope codec, spool layout, sync index/version vectors, the sync-delta codec, and authorization.
+
+## Current scope
+
+Both shipped implementations cover the core protocol slice:
+
+- Priority grades and lexicographic spool ordering (§2)
+- ndb-style `.rrcp` envelope codec with SHA-256 payload verification (§3)
+- Crash-safe spool directories with atomic-rename transitions, TTL expiry, custody, and replay `seen/` markers (§2, §4)
+- Dacar-backed capability tokens on every envelope — no test bypass; receivers verify caps offline against a keyring plus replicated policy state, with LWW revocation (§3.1, §5)
+- Folder sync as the primary workload: share manifests, version vectors, sync-pull/sync-delta verbs, conflict-name preservation, and strictly-newer-only deletions (§6)
+- Execution dispatcher with allowlisted handlers and `xferlog` accounting (§5)
+- RNS Link/Request/Resource convergence-layer transport (§4.1), with cross-language Python↔JavaScript interop tests
+
+The repository-wide guide for two-node `rrcpd` folder sync — provisioning, Dacar namespaces, RNS interfaces, running both sides, and troubleshooting — lives in [`docs/file-sync.md`](docs/file-sync.md).
+
+## Development
+
+```
+make install   # set up both implementations
+make test      # run test suites for both
+```
+
+See the language directories for per-implementation details. Design notes and conventions shared across ports are in [`AGENTS.md`](AGENTS.md).

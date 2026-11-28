@@ -59,7 +59,12 @@ class Transport:
         app_name="rrcp",
         aspect="transport",
         now=None,
+        stamps=True,
     ):
+        # RNS 1.6.0 announce stamps are proof-of-work mined at announce time
+        # (tens of seconds per destination at the default target value).
+        # Real operation stamps announces; tests and CI opt out for speed.
+        RNS.Transport.STAMP_DESTINATIONS = bool(stamps)
         self.identity = identity
         self.spool = spool
         self.dispatcher = dispatcher

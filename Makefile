@@ -9,12 +9,16 @@
 #   make install         install dependencies for every implementation
 #   make test            run tests for every implementation
 #   make clean           remove build/test artifacts
+#   make release         publish PyPI + npm
+#   make release-dry     validate packaging without uploading
 
 PYTHON ?= python3
 
-.PHONY: help install test clean
+.PHONY: help install test clean release release-dry
 .PHONY: install-python test-python clean-python
 .PHONY: install-js test-js clean-js
+.PHONY: release-python release-python-dry
+.PHONY: release-js release-js-dry
 .DEFAULT_GOAL := help
 
 help: ## Show this help
@@ -29,6 +33,11 @@ help: ## Show this help
 	@echo "  test-python      $(PYTHON) -m unittest discover -s tests"
 	@echo "  install-js       npm install"
 	@echo "  test-js          node --test"
+	@echo
+	@echo "  release          publish PyPI + npm"
+	@echo "  release-dry      validate all without uploading"
+	@echo "  release-python   twine upload to PyPI  (release-python-dry validates)"
+	@echo "  release-js       npm publish          (release-js-dry validates)"
 
 # --- aggregators (append new -<lang> targets here) -------------------------
 install: install-python install-js
@@ -55,3 +64,41 @@ test-js: ## Run JavaScript tests
 
 clean-js: ## Remove JavaScript build/test artifacts
 	cd javascript && rm -rf node_modules
+
+# --- release ----------------------------------------------------------------
+# Publish per implementation. Each has a -dry twin that validates packaging
+# (builds artifacts, runs metadata checks) WITHOUT uploading anything.
+#
+#   make release             publish PyPI + npm
+#   make release-dry         validate all without uploading
+#
+# Toolchain on PATH: python (-m build, twine), npm.
+#
+# npm: prerelease versions need a dist-tag, so NPM_DIST_TAG defaults to "rc".
+#      For a stable release run: make release-js NPM_DIST_TAG=latest
+#      Provenance is opt-in via NPM_PUBLISH_FLAGS (used by CI, not local).
+#
+# PyPI: `release-python` uses twine with local creds (~/.pypirc or TWINE_*).
+#       CI instead builds via release-python-dry and uploads through OIDC
+#       trusted publishing (pypa/gh-action-pypi-publish, no token).
+#
+# Versions must be bumped in lockstep: python/pyproject.toml and
+# javascript/package.json.
+
+NPM_DIST_TAG ?= rc
+NPM_PUBLISH_FLAGS ?= --access public
+
+release: release-python release-js
+release-dry: release-python-dry release-js-dry
+
+release-python: ## Build sdist+wheel and upload to PyPI (twine)
+	cd python && rm -rf dist && $(PYTHON) -m build && $(PYTHON) -m twine upload dist/*
+
+release-python-dry: ## Build sdist+wheel and validate metadata (twine check)
+	cd python && rm -rf dist && $(PYTHON) -m build && $(PYTHON) -m twine check dist/*
+
+release-js: ## Publish to npm with dist-tag $(NPM_DIST_TAG)
+	cd javascript && npm publish $(NPM_PUBLISH_FLAGS) --tag $(NPM_DIST_TAG)
+
+release-js-dry: ## Validate npm packaging without uploading
+	cd javascript && npm publish --dry-run --tag $(NPM_DIST_TAG)

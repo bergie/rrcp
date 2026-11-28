@@ -234,6 +234,7 @@ test("python-to-javascript folder sync over RNS TCP loopback", async () => {
       spool,
       dispatcher,
       rns,
+      stamps: false,
     });
     await stage("transport-created");
 

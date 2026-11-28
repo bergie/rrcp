@@ -71,7 +71,7 @@ def main():
     dispatcher = Dispatcher(
         spool, policy, {"sync-delta": sync_delta, "sync-manifest": sync_manifest}
     )
-    transport = Transport(identity, spool, dispatcher)
+    transport = Transport(identity, spool, dispatcher, stamps=False)
     with open(ready_file, "w") as handle:
         handle.write(f"{transport.destination_hash.hex()} {identity.hash.hex()}")
 

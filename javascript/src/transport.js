@@ -58,7 +58,7 @@ export class Transport {
     aspect = "transport",
     now,
     rns,
-    stamps = false,
+    stamps = true,
   }) {
     const transport = new Transport(
       identity,
@@ -70,9 +70,8 @@ export class Transport {
     );
     transport._name = [appName, aspect].join(".");
     transport.rns = rns;
-    // RNS 1.6.0 announce stamps are proof-of-work mined at announce time
-    // (slow under WebCrypto) and unsupported by rns < 1.6 peers; keep them
-    // off unless the whole fleet has standardized on 1.6+.
+    // RNS 1.6.0 announce stamps are proof-of-work mined at announce time.
+    // Real operation stamps announces; tests and CI opt out for speed.
     TransportCore.STAMP_DESTINATIONS = Boolean(stamps);
     transport.destination = await Destination.IN(
       transport._name,
