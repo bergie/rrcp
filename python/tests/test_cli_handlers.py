@@ -14,7 +14,7 @@ import uuid
 
 
 from rrcp import Dispatcher, Envelope, SharePolicy, Spool
-from rrcp.auth import RELATION_WRITE, ShareAuthority
+from rrcp.auth import RELATION_READ, RELATION_WRITE, ProvisionedCaps, ShareAuthority
 from rrcp.cli import DEFAULT_TTL, build_handlers
 from rrcp.sync.engine import SyncEngine
 from rrcp.sync.index import FileEntry, SyncIndex
@@ -33,15 +33,22 @@ def _owner():
     return make_owner()
 
 
-def make_node(name, owner_identity, owner_hash, identity_hash, seed_dir):
-    """One wired node: spool + engine + dispatcher with reply enqueueing."""
+def make_node(name, owner_identity, owner_hash, identity_hash, seed_dir, authority=None):
+    """One wired node: spool + engine + dispatcher with reply enqueueing.
+
+    *authority* defaults to a minting ShareAuthority over *owner_identity*;
+    pass a ProvisionedCaps to exercise the non-owner (grants-only) mode.
+    """
+    from rrcp import ProvisionedCaps
+
     spool = Spool(os.path.join(seed_dir, f"spool-{name}"))
     share_root = os.path.join(seed_dir, f"share-{name}")
     os.makedirs(share_root, exist_ok=True)
     index = SyncIndex(share="notes", root=share_root, node=name)
     engine = SyncEngine(index, share_root)
     # the owner identity here represents the grants issued to THIS node
-    authority = ShareAuthority("notes", owner_identity, salt=SALT)
+    if authority is None:
+        authority = ShareAuthority("notes", owner_identity, salt=SALT)
     policy = SharePolicy(
         owner_hash, salt=SALT, owner_public_key=owner_identity.sig_pub_bytes
     )
@@ -247,6 +254,100 @@ class HandlerConvergenceTests(unittest.TestCase):
         handlers["sync-manifest"](ack, {"share": "notes", "no_ack": "1"})
         after = [os.path.basename(path) for _, path in spool_b.jobs("tx")]
         self.assertEqual(after, before)
+
+    def test_non_owner_node_converges_with_provisioned_caps(self):
+        # the finer-grained flow: bob holds no owner key, only grant
+        # tokens minted by the owner (as `dacar grant --no-apply`
+        # produces). His replies and proactive jobs carry the canned
+        # caps, receivers authorize them against the pinned owner key,
+        # and the full bidirectional verb loop still converges.
+        owner_identity, owner_hash = _owner()
+        alice_hash = _identity(1)
+        bob_hash = _identity(4)
+        base = tempfile.mkdtemp(prefix="rrcp-prov-")
+        self.addCleanup(
+            lambda: __import__("shutil").rmtree(base, ignore_errors=True)
+        )
+        owner_authority = ShareAuthority("notes", owner_identity, salt=SALT)
+        bob_caps = ProvisionedCaps(
+            owner_hash,
+            SALT,
+            owner_identity.sig_pub_bytes,
+            bob_hash,
+            share="notes",
+            caps={
+                "write": owner_authority.mint(RELATION_WRITE, bob_hash),
+                "read": owner_authority.mint(RELATION_READ, bob_hash),
+            },
+        )
+        spool_a, engine_a, dispatcher_a = make_node(
+            "alice", owner_identity, owner_hash, alice_hash, base
+        )
+        spool_b, engine_b, dispatcher_b = make_node(
+            "bob", owner_identity, owner_hash, bob_hash, base, authority=bob_caps
+        )
+
+        # bob edits a file and answers alice's manifest with the canned caps
+        doc = os.path.join(engine_b.root, "from-bob.md")
+        with open(doc, "wb") as handle:
+            handle.write(b"# provisioned node\n")
+        os.utime(doc, (T0, T0))
+        engine_b.scan()
+
+        alice_grants = ShareAuthority("notes", owner_identity, salt=SALT)
+        manifest = Envelope(
+            {
+                "v": "1",
+                "id": uuid.uuid4().hex[:8],
+                "grade": "A",
+                "src": alice_hash.hex(),
+                "dst": bob_hash.hex(),
+                "created": str(T0 + 60),
+                "ttl": str(DEFAULT_TTL),
+                "cmd": "sync-manifest",
+                "args": "share=notes",
+                "cap": alice_grants.mint(RELATION_WRITE, alice_hash),
+            },
+            engine_a.manifest_payload(),
+        )
+        spool_a.enqueue(manifest)
+
+        def exchange(spool_from, spool_to):
+            moved = 0
+            for envelope, path in spool_from.jobs("tx"):
+                with open(path, "rb") as handle:
+                    spool_to.receive(handle.read())
+                os.remove(path)
+                moved += 1
+            return moved
+
+        # first round: bob answers alice's manifest — inspect his reply
+        # jobs while they are still queued, before driving to quiescence
+        exchange(spool_a, spool_b)
+        dispatcher_b.process_rx(sender_hash=alice_hash)
+        from rrcp.auth import decode_cap
+
+        replies = spool_b.jobs("tx")
+        self.assertTrue(replies)
+        for envelope, _ in replies:
+            operation = decode_cap(envelope.fields["cap"])
+            # every bob-authored job carried a canned token: issued by
+            # the owner for bob, not a fresh owner-key mint
+            self.assertEqual(operation.tuple.issuer, owner_hash)
+            self.assertEqual(operation.tuple.grantee, bob_hash)
+
+        for _ in range(20):
+            dispatcher_a.process_rx(sender_hash=bob_hash)
+            dispatcher_b.process_rx(sender_hash=alice_hash)
+            moved = exchange(spool_a, spool_b)
+            moved += exchange(spool_b, spool_a)
+            if not moved:
+                break
+
+        # bob's edit converged on alice under provisioned-cap authorization
+        self.assertTrue(os.path.exists(os.path.join(engine_a.root, "from-bob.md")))
+        self.assertEqual(spool_a.jobs("tx"), [])
+        self.assertEqual(spool_b.jobs("tx"), [])
 
     def test_share_mismatched_job_never_touches_the_mounted_share(self):
         # a peer with a legitimate write grant on share "books" must not
