@@ -55,12 +55,12 @@ def main():
     index = SyncIndex(share="notes", root=share_root, node="nodeb")
     engine = SyncEngine(index, share_root)
 
-    def sync_delta(envelope, args):
+    def sync_delta(envelope, args, context=None):
         result = engine.apply_delta(envelope.payload)
         with open(log_file, "a") as handle:
             handle.write("delta written=%s deleted=%s\n" % (result.written, result.deleted))
 
-    def sync_manifest(envelope, args):
+    def sync_manifest(envelope, args, context=None):
         decision = engine.receive_manifest(envelope.payload)
         with open(log_file, "a") as handle:
             handle.write(

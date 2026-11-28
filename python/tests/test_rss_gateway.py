@@ -84,7 +84,10 @@ class RssFetchHandlerTests(unittest.TestCase):
 
     def test_fetch_produces_sync_delta_reply_to_requester(self):
         self.receive(self.make_job())
-        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.requester))
+        receipts = self.dispatcher.process_rx(
+            sender_hash=bytes.fromhex(self.requester),
+            sender_destination_hash=bytes.fromhex(self.gateway),
+        )
         self.assertEqual(receipts[0].status, "delivered")
         # the handler enqueued a sync-delta reply addressed to the requester
         replies = self.spool.jobs("tx")
@@ -92,7 +95,7 @@ class RssFetchHandlerTests(unittest.TestCase):
         reply = replies[0][0]
         self.assertEqual(reply.cmd, "sync-delta")
         self.assertEqual(reply.grade, "G")
-        self.assertEqual(reply.fields["dst"], self.requester)
+        self.assertEqual(reply.fields["dst"], self.gateway)
         self.assertEqual(reply.fields["src"], self.gateway)
         # the payload carries the feed entries as markdown notes
         from rrcp.sync.delta import iter_delta
@@ -105,13 +108,19 @@ class RssFetchHandlerTests(unittest.TestCase):
 
     def test_repeat_fetch_deduplicates_via_seen_state(self):
         self.receive(self.make_job())
-        self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.requester))
+        self.dispatcher.process_rx(
+            sender_hash=bytes.fromhex(self.requester),
+            sender_destination_hash=bytes.fromhex(self.gateway),
+        )
         self.spool.jobs("tx")  # drain listing (jobs stay; clear below)
         for _, path in self.spool.jobs("tx"):
             os.remove(path)
         # second fetch: same feed, all GUIDs already seen -> no reply
         self.receive(self.make_job(id="00000002"))
-        self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.requester))
+        self.dispatcher.process_rx(
+            sender_hash=bytes.fromhex(self.requester),
+            sender_destination_hash=bytes.fromhex(self.gateway),
+        )
         self.assertEqual(self.spool.jobs("tx"), [])
         # state persisted and reloaded across handler instances
         state_files = os.listdir(os.path.join(self.spool.root, "state"))
@@ -119,14 +128,20 @@ class RssFetchHandlerTests(unittest.TestCase):
 
     def test_missing_url_rejected_as_handler_error(self):
         self.receive(self.make_job(args="share=notes"))
-        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.requester))
+        receipts = self.dispatcher.process_rx(
+            sender_hash=bytes.fromhex(self.requester),
+            sender_destination_hash=bytes.fromhex(self.gateway),
+        )
         self.assertEqual(receipts[0].reason, "handler-error")
 
     def test_unauthorized_requester_rejected_as_cap_denied(self):
         # cap grants a different peer than the envelope claims
         stranger = peer_hex(5)
         self.receive(self.make_job(cap=self.authority.mint_command("rss-fetch", bytes.fromhex(stranger))))
-        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.requester))
+        receipts = self.dispatcher.process_rx(
+            sender_hash=bytes.fromhex(self.requester),
+            sender_destination_hash=bytes.fromhex(self.gateway),
+        )
         self.assertEqual(receipts[0].reason, "cap-denied")
 
     def test_execute_cap_grants_only_the_command(self):

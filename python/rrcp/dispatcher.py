@@ -100,7 +100,7 @@ class Dispatcher:
             return int(self._now())
         return int(self._now)
 
-    def process_rx(self, bearer="-", now=None, sender_hash=None):
+    def process_rx(self, bearer="-", now=None, sender_hash=None, sender_destination_hash=None):
         """Process every job currently in ``rx/``; returns receipts.
 
         Unlike ``tx/``, ``rx/`` may contain files that do not parse (they
@@ -116,11 +116,13 @@ class Dispatcher:
             if not name.endswith(".rrcp"):
                 continue
             receipts.append(
-                self._process_path(os.path.join(directory, name), bearer, now, sender_hash)
+                self._process_path(
+                    os.path.join(directory, name), bearer, now, sender_hash, sender_destination_hash
+                )
             )
         return receipts
 
-    def _process_path(self, path, bearer, now, sender_hash=None):
+    def _process_path(self, path, bearer, now, sender_hash=None, sender_destination_hash=None):
         started = time.monotonic()
         now = self._time() if now is None else int(now)
         size = os.path.getsize(path)
@@ -135,14 +137,14 @@ class Dispatcher:
             return Receipt(
                 envelope, "rejected", reason="malformed-envelope", size=size, duration_ms=duration_ms
             )
-        status, reason = self._run(envelope, path, now, sender_hash)
+        status, reason = self._run(envelope, path, now, sender_hash, sender_destination_hash)
         duration_ms = int((time.monotonic() - started) * 1000)
         # every terminal state consumes the job from rx/
         os.remove(path)
         self._log(now, envelope, size, duration_ms, bearer, status, reason)
         return Receipt(envelope, status, reason=reason, size=size, duration_ms=duration_ms)
 
-    def _run(self, envelope, path, now, sender_hash=None):
+    def _run(self, envelope, path, now, sender_hash=None, sender_destination_hash=None):
         """The pipeline proper; returns ``(status, reason)``."""
         # Replay marker: digest over the FULL serialized envelope, not just
         # the payload. A retransmitted job has byte-identical serialization
@@ -196,8 +198,15 @@ class Dispatcher:
                 return "rejected", "cap-denied"
 
         # 4. Allowlisted handler execution; handler failures are contained.
+        # Handlers receive the connection context (link-attested sender
+        # identity hash and the sender's transport destination hash) so
+        # reply jobs are addressed to a routable destination.
+        context = {
+            "sender_hash": sender_hash,
+            "sender_destination_hash": sender_destination_hash,
+        }
         try:
-            handler(envelope, args)
+            handler(envelope, args, context)
         except Exception:  # pylint: disable=broad-except
             return "rejected", "handler-error"
 

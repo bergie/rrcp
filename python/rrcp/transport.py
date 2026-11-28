@@ -132,6 +132,16 @@ class Transport:
         link.identify(self.identity)
         self.drain(link)
 
+    def _remote_destination_hash(self, link):
+        """The remote end's ``rrcp.transport`` destination hash, or None."""
+        remote = link.get_remote_identity() if link is not None else None
+        if remote is None:
+            return None
+        try:
+            return RNS.Destination.hash_from_name_and_identity("rrcp.transport", remote)
+        except Exception:  # pylint: disable=broad-except
+            return None
+
     # -- ingest (peer -> us) -----------------------------------------------
 
     def _exec_request(self, path, data, request_id, link_id, remote_identity, requested_at):
@@ -140,11 +150,20 @@ class Transport:
         envelope = self._ingest(bytes(data))
         if envelope is None:
             return b"rejected:malformed"
-        receipts = self._dispatch(sender_hash)
+        receipts = self._dispatch(sender_hash, self._remote_destination_hash(self._link_by_id(link_id)))
         if receipts and receipts[0].status == "delivered":
             return f"accepted:{envelope.id}".encode()
         reason = receipts[0].reason if receipts and receipts[0].reason else "pending"
         return f"rejected:{reason}:{envelope.id}".encode()
+
+    def _link_by_id(self, link_id):
+        for link in self.links:
+            try:
+                if link.link_id == link_id or bytes(link.link_id) == bytes(link_id or b""):
+                    return link
+            except Exception:  # pylint: disable=broad-except
+                continue
+        return self.links[-1] if self.links else None
 
     def _resource_concluded(self, resource):
         if resource.status != RNS.Resource.COMPLETE:
@@ -152,9 +171,11 @@ class Transport:
             return
         link = getattr(resource, "link", None)
         sender_hash = None
+        sender_destination_hash = None
         if link is not None:
             remote = link.get_remote_identity()
             sender_hash = remote.hash if remote is not None else None
+            sender_destination_hash = self._remote_destination_hash(link)
         data = resource.data
         # received resources expose either raw bytes or a file object over
         # the assembled spool file, depending on the RNS version
@@ -162,7 +183,7 @@ class Transport:
             data = data.read()
         envelope = self._ingest(bytes(data))
         if envelope is not None:
-            self._dispatch(sender_hash)
+            self._dispatch(sender_hash, sender_destination_hash)
 
     def _ingest(self, data):
         """Ingest envelope bytes into rx/; returns the envelope or None."""
@@ -174,10 +195,12 @@ class Transport:
         self.events.append(("received", envelope.id))
         return envelope
 
-    def _dispatch(self, sender_hash=None):
+    def _dispatch(self, sender_hash=None, sender_destination_hash=None):
         if self.dispatcher is None:
             return []
-        return self.dispatcher.process_rx(sender_hash=sender_hash)
+        return self.dispatcher.process_rx(
+            sender_hash=sender_hash, sender_destination_hash=sender_destination_hash
+        )
 
     # -- drain (us -> peer) ---------------------------------------------------
 

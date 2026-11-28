@@ -26,6 +26,9 @@ import {
   verifyOperation,
 } from '@reticulum/dacar'
 
+/** Prefix of the Dacar object label for remote-execution commands. */
+export const CMD_OBJECT_PREFIX = 'rrcp:cmd'
+
 /** Prefix of the Dacar object label for every synced share (§3.1). */
 export const SYNC_OBJECT_PREFIX = 'rrcp:sync'
 
@@ -40,6 +43,33 @@ const RELATION_BY_CMD = {
   'sync-manifest': RELATION_WRITE,
   'sync-delta': RELATION_WRITE,
   'sync-pull': RELATION_READ,
+}
+
+/** Relation for invoking a remote-execution command. */
+export const RELATION_EXECUTE = 'execute'
+
+/** Administrative records that ride the protocol itself. */
+export const INFRASTRUCTURE_COMMANDS = new Set(['rrcp-ccs', 'rrcp-report'])
+
+/**
+ * Return `[objectId, relation]` `cmd` must be authorized for, or null for
+ * infrastructure records. Sync verbs authorize against
+ * `rrcp:sync:<share>`; other user commands against `rrcp:cmd:<cmd>` with
+ * `execute`. Throws when a sync verb carries no `share` arg.
+ *
+ * @param {string} cmd
+ * @param {Record<string, string>|null|undefined} args
+ * @returns {Array<string>|null}
+ */
+export function authorizationTarget(cmd, args) {
+  if (INFRASTRUCTURE_COMMANDS.has(cmd)) return null
+  const relation = RELATION_BY_CMD[cmd]
+  if (relation !== undefined) {
+    const share = (args || {}).share
+    if (!share) throw new Error('missing share arg')
+    return [shareObject(share), relation]
+  }
+  return [`${CMD_OBJECT_PREFIX}:${cmd}`, RELATION_EXECUTE]
 }
 
 /** A job's `cap` token is missing, malformed, or does not authorize it. */
@@ -141,14 +171,37 @@ export class ShareAuthority {
   }
 
   /**
-   * Mint a signed GRANT operation for `relation`, base64url-encoded.
+   * Mint a signed GRANT operation on this share, base64url-encoded.
    *
    * @param {string} relation
    * @param {Uint8Array} granteeHash
    * @returns {Promise<string>}
    */
   async mint(relation, granteeHash) {
-    return this._issue(relation, granteeHash, Action.GRANT)
+    return this.mintGrant(this.objectId, relation, granteeHash)
+  }
+
+  /**
+   * Mint an `execute` grant for a remote-execution command.
+   *
+   * @param {string} cmd
+   * @param {Uint8Array} granteeHash
+   * @returns {Promise<string>}
+   */
+  async mintCommand(cmd, granteeHash) {
+    return this.mintGrant(`${CMD_OBJECT_PREFIX}:${cmd}`, RELATION_EXECUTE, granteeHash)
+  }
+
+  /**
+   * Mint a signed GRANT operation on an arbitrary object.
+   *
+   * @param {string} objectId
+   * @param {string} relation
+   * @param {Uint8Array} granteeHash
+   * @returns {Promise<string>}
+   */
+  async mintGrant(objectId, relation, granteeHash) {
+    return this._issue(objectId, relation, granteeHash, Action.GRANT)
   }
 
   /**
@@ -159,12 +212,12 @@ export class ShareAuthority {
    * @returns {Promise<string>}
    */
   async revoke(relation, granteeHash) {
-    return this._issue(relation, granteeHash, Action.REVOKE)
+    return this._issue(this.objectId, relation, granteeHash, Action.REVOKE)
   }
 
-  async _issue(relation, granteeHash, action) {
+  async _issue(objectId, relation, granteeHash, action) {
     const tuple = await Tuple.fromPlaintext({
-      objectId: this.objectId,
+      objectId,
       relation,
       grantee: granteeHash,
       issuer: this.ownerHash,
@@ -228,6 +281,18 @@ export class SharePolicy {
   async authorize(cmd, capValue, senderHash, share) {
     const relation = requiredRelation(cmd)
     if (relation === null) return
+    await this.authorizeObject(shareObject(share), relation, capValue, senderHash)
+  }
+
+  /**
+   * Authorize `relation` on `objectId` for `senderHash`.
+   *
+   * @param {string} objectId
+   * @param {string} relation
+   * @param {string} capValue
+   * @param {Uint8Array} senderHash
+   */
+  async authorizeObject(objectId, relation, capValue, senderHash) {
     const operation = decodeCap(capValue)
     if (operation.action !== Action.GRANT) {
       throw new AuthorizationError('cap token is not a GRANT operation')
@@ -236,11 +301,11 @@ export class SharePolicy {
       throw new AuthorizationError('cap token signature verification failed')
     }
     this.state.apply(operation)
-    if (!(await this.engine.evaluate(shareObject(share), relation, senderHash))) {
+    if (!(await this.engine.evaluate(objectId, relation, senderHash))) {
       throw new AuthorizationError(
         `${Array.from(senderHash)
           .map((b) => b.toString(16).padStart(2, '0'))
-          .join('')} lacks ${relation} on ${shareObject(share)}`,
+          .join('')} lacks ${relation} on ${objectId}`,
       )
     }
   }

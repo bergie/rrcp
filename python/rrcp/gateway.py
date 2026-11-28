@@ -26,6 +26,7 @@ def build_parser():
         description="RRCP remote-execution gateway (no folder sync)",
     )
     parser.add_argument("--spool", required=True, help="spool directory root")
+    parser.add_argument("--share", default="notes", help="share name for replies and null-sync participation")
     parser.add_argument("--node", required=True, help="this node's name (version-vector origin)")
     parser.add_argument("--identity", required=True, help="RNS Identity file")
     parser.add_argument("--owner-key", required=True, help="share owner Ed25519 private key (PEM)")
@@ -45,14 +46,26 @@ def build_parser():
 def build_gateway(args):
     import RNS
 
+    from .sync.engine import SyncEngine
+    from .sync.index import SyncIndex
+    from .cli import build_handlers
     from .transport import Transport
 
     spool = Spool(args.spool)
     identity = RNS.Identity.from_file(args.identity)
     owner_key, owner_hash = load_owner(args.owner_key)
     salt = bytes.fromhex(args.salt)
-    authority = ShareAuthority("gateway", owner_key, owner_hash, salt=salt)
-    handlers = {}
+    authority = ShareAuthority(args.share, owner_key, owner_hash, salt=salt)
+    # the gateway mounts the sync handlers over a null share (an empty
+    # scratch root): syncing peers' manifests get proper reply-manifests,
+    # and the gateway can even participate as an empty node
+    scratch_root = os.path.join(spool.root, "gateway-share")
+    os.makedirs(scratch_root, exist_ok=True)
+    index = SyncIndex(share=args.share, root=scratch_root, node=args.node)
+    engine = SyncEngine(index, scratch_root)
+    handlers = dict(
+        build_handlers(engine, spool, authority, identity.hash)
+    )
     if "rss-fetch" in args.command:
         handlers["rss-fetch"] = make_rss_fetch_handler(
             spool,

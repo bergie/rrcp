@@ -19,11 +19,15 @@ export { sha256Hex } from './sha256.js'
 export { nodeFs } from './fs/node.js'
 export {
   SYNC_OBJECT_PREFIX,
+  CMD_OBJECT_PREFIX,
+  INFRASTRUCTURE_COMMANDS,
   RELATION_READ,
   RELATION_WRITE,
+  RELATION_EXECUTE,
   AuthorizationError,
   ShareAuthority,
   SharePolicy,
+  authorizationTarget,
   decodeCap,
   encodeCap,
   requiredRelation,

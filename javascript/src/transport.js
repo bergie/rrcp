@@ -188,9 +188,9 @@ export class Transport {
    * @private @param {Uint8Array|null} senderHash
    * @returns {Promise<import('./dispatcher.js').Receipt[]>}
    */
-  _dispatch(senderHash) {
+  _dispatch(senderHash, senderDestinationHash) {
     if (!this.dispatcher) return Promise.resolve([])
-    return this.dispatcher.processRx({ senderHash })
+    return this.dispatcher.processRx({ senderHash, senderDestinationHash })
   }
 
   /**
@@ -200,12 +200,13 @@ export class Transport {
    * @returns {Promise<Uint8Array>}
    */
   async _execRequest(data) {
-    const senderHash = this._senderHash(this.links.at(-1))
+    const link = this.links.at(-1)
+    const senderHash = this._senderHash(link)
     const envelope = await this._ingest(data)
     if (envelope === null) {
       return ENCODER.encode('rejected:malformed')
     }
-    const receipts = await this._dispatch(senderHash)
+    const receipts = await this._dispatch(senderHash, await _remoteDestinationHash(link))
     if (receipts.length && receipts[0].status === 'delivered') {
       return ENCODER.encode(`accepted:${envelope.id}`)
     }
@@ -220,7 +221,7 @@ export class Transport {
     const senderHash = this._senderHash(link)
     const envelope = await this._ingest(resource.data)
     if (envelope !== null) {
-      await this._dispatch(senderHash)
+      await this._dispatch(senderHash, await _remoteDestinationHash(link))
     }
   }
 
@@ -234,9 +235,13 @@ export class Transport {
    */
   async drain(link, { timeoutMs = 30000 } = {}) {
     await this.spool.purgeExpired(this._time())
+    const remoteHash = await _remoteDestinationHash(link)
     /** @type {string[]} */
     const sent = []
     for (const { envelope, path } of await this.spool.jobs('tx')) {
+      // destination-aware routing: a node with several links (sync peer +
+      // gateway) offers each job only to the link it is addressed to
+      if (remoteHash && envelope.fields.dst !== bytesToHex(remoteHash)) continue
       if (!isEligible(envelope.grade, this.maxGrade)) continue
       const data = await this.spool.fs.readFile(path)
       if (this.maxBytes !== null && data.length > this.maxBytes) continue
@@ -292,4 +297,23 @@ function bytesToHex(bytes) {
   let hex = ''
   for (const byte of bytes) hex += byte.toString(16).padStart(2, '0')
   return hex
+}
+
+/**
+ * The remote end's `rrcp.transport` destination hash, mirroring the
+ * Python `Destination.hash_from_name_and_identity` derivation:
+ * SHA256(SHA256(name)[:10] || identityHash)[:16].
+ *
+ * @param {any} link
+ * @returns {Promise<Uint8Array|null>}
+ */
+async function _remoteDestinationHash(link) {
+  const remote = link?.remoteIdentity
+  if (!remote) return null
+  const nameBytes = ENCODER.encode('rrcp.transport')
+  const nameHash = hexToBytes(sha256Hex(nameBytes)).subarray(0, 10)
+  const combined = new Uint8Array(nameHash.length + remote.identityHash.length)
+  combined.set(nameHash, 0)
+  combined.set(remote.identityHash, nameHash.length)
+  return hexToBytes(sha256Hex(combined)).subarray(0, 16)
 }

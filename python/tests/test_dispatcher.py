@@ -39,7 +39,7 @@ class DispatcherTests(unittest.TestCase):
             owner_hash, salt=SALT, owner_public_key=self.owner_key.public_key().public_bytes_raw()
         )
         self.handled = []
-        self.handlers = {"sync-delta": lambda env, args: self.handled.append((env, args))}
+        self.handlers = {"sync-delta": lambda env, args, ctx=None: self.handled.append((env, args))}
         self.now = 1795680000
         self.dispatcher = Dispatcher(self.spool, self.policy, self.handlers, now=self.now)
 
@@ -162,7 +162,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(receipts[0].reason, "malformed-args")
 
     def test_handler_error_contained(self):
-        def boom(envelope, args):
+        def boom(envelope, args, ctx=None):
             raise RuntimeError("boom")
 
         self.dispatcher.handlers["sync-delta"] = boom
@@ -175,7 +175,7 @@ class DispatcherTests(unittest.TestCase):
 
     def test_non_share_command_skips_authorization(self):
         calls = []
-        self.dispatcher.handlers["rrcp-ccs"] = lambda env, args: calls.append(env)
+        self.dispatcher.handlers["rrcp-ccs"] = lambda env, args, ctx=None: calls.append(env)
         # envelope must carry a syntactically present cap (§3.1 requires it)
         # but non-share commands never decode or evaluate it
         envelope = self.receive(self.make_envelope(cmd="rrcp-ccs", args="", cap="aGVsbG8="))

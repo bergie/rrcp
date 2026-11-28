@@ -9,7 +9,7 @@
 
 import { joinPath } from './paths.js'
 import { sha256Hex } from './sha256.js'
-import { AuthorizationError, requiredRelation } from './auth.js'
+import { AuthorizationError, authorizationTarget } from './auth.js'
 import { EnvelopeError, parse as parseEnvelope } from './envelope.js'
 
 /** Envelope `args` are malformed. */
@@ -122,13 +122,26 @@ export class Dispatcher {
    * @param {{ bearer?: string, now?: number, senderHash?: Uint8Array|null }} [options]
    * @returns {Promise<Receipt[]>}
    */
-  async processRx({ bearer = '-', now, senderHash = null } = {}) {
+  async processRx({
+    bearer = '-',
+    now,
+    senderHash = null,
+    senderDestinationHash = null,
+  } = {}) {
     const receipts = []
     const directory = joinPath(this.spool.root, 'rx')
     const names = (await this.spool.fs.readdir(directory)).slice().sort()
     for (const name of names) {
       if (!name.endsWith('.rrcp')) continue
-      receipts.push(await this._processPath(joinPath(directory, name), bearer, now, senderHash))
+      receipts.push(
+        await this._processPath(
+          joinPath(directory, name),
+          bearer,
+          now,
+          senderHash,
+          senderDestinationHash,
+        ),
+      )
     }
     return receipts
   }
@@ -140,7 +153,7 @@ export class Dispatcher {
    * @param {Uint8Array|null} senderHash
    * @returns {Promise<Receipt>}
    */
-  async _processPath(path, bearer, now, senderHash) {
+  async _processPath(path, bearer, now, senderHash, senderDestinationHash) {
     const started = Date.now()
     const resolvedNow = now === undefined ? this._time() : Math.trunc(now)
     const size = (await this.spool.fs.stat(path)).size
@@ -156,7 +169,13 @@ export class Dispatcher {
       await this._log(resolvedNow, envelope, size, durationMs, bearer, 'rejected', 'malformed-envelope')
       return new Receipt(envelope, 'rejected', { reason: 'malformed-envelope', size, durationMs })
     }
-    const { status, reason } = await this._run(envelope, path, resolvedNow, senderHash)
+    const { status, reason } = await this._run(
+      envelope,
+      path,
+      resolvedNow,
+      senderHash,
+      senderDestinationHash,
+    )
     const durationMs = Date.now() - started
     // every terminal state consumes the job from rx/
     await this.spool.fs.unlink(path)
@@ -173,7 +192,7 @@ export class Dispatcher {
    * @param {Uint8Array|null} senderHash
    * @returns {Promise<{ status: string, reason?: string }>}
    */
-  async _run(envelope, path, now, senderHash) {
+  async _run(envelope, path, now, senderHash, senderDestinationHash) {
     // Replay marker: digest over the FULL serialized envelope, not just
     // the payload. A retransmitted job has byte-identical serialization
     // and is deduplicated; a new job that merely carries an identical
@@ -209,15 +228,19 @@ export class Dispatcher {
       return { status: 'rejected', reason: 'malformed-args' }
     }
 
-    // 3. Dacar authorization (§5): share-scoped commands require a valid
-    // cap token for the exact relation the command needs, granted to the
-    // authenticated sender (link identity when the CLA provides one,
-    // else the envelope src).
-    if (requiredRelation(cmd) !== null) {
-      const share = args.share
-      if (!share) {
-        return { status: 'rejected', reason: 'malformed-args' }
-      }
+    // 3. Dacar authorization (§5): every user command requires a valid
+    // cap token — sync verbs for the exact relation they need on the
+    // share, other commands an execute grant on rrcp:cmd:<cmd> —
+    // granted to the authenticated sender.
+    /** @type {[string, string]|null} */
+    let target
+    try {
+      target = authorizationTarget(cmd, args)
+    } catch {
+      return { status: 'rejected', reason: 'malformed-args' }
+    }
+    if (target !== null) {
+      const [objectId, relation] = target
       let grantee = senderHash
       if (grantee === null || grantee === undefined) {
         try {
@@ -227,7 +250,7 @@ export class Dispatcher {
         }
       }
       try {
-        await this.policy.authorize(cmd, envelope.fields.cap || '', grantee, share)
+        await this.policy.authorizeObject(objectId, relation, envelope.fields.cap || '', grantee)
       } catch (error) {
         if (!(error instanceof AuthorizationError)) throw error
         return { status: 'rejected', reason: 'cap-denied' }
@@ -235,8 +258,12 @@ export class Dispatcher {
     }
 
     // 4. Allowlisted handler execution; handler failures are contained.
+    // Handlers receive the connection context (link-attested sender
+    // identity hash and the sender's transport destination hash) so
+    // reply jobs are addressed to a routable destination.
+    const context = { senderHash, senderDestinationHash }
     try {
-      await handler(envelope, args)
+      await handler(envelope, args, context)
     } catch {
       return { status: 'rejected', reason: 'handler-error' }
     }

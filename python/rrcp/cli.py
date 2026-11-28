@@ -29,7 +29,9 @@ def build_handlers(engine, spool, authority, identity_hash, ttl=DEFAULT_TTL, now
     """Return the allowlisted §6.2 handlers wired to reply-job enqueueing.
 
     Reply jobs (sync-pull, sync-delta answers) are addressed to the
-    *sender of the triggering job* (its envelope ``src``), so they work
+    *sender's transport destination hash* when the convergence layer
+    provides one (``context['sender_destination_hash']``), falling back
+    to the sender's identity hash for out-of-band ingest, so they work
     over any inbound link regardless of whether this node has a
     ``--peer`` configured for proactive pushes. Jobs carry caps minted
     for *identity_hash* (this node's grants on the shared namespace).
@@ -61,24 +63,30 @@ def build_handlers(engine, spool, authority, identity_hash, ttl=DEFAULT_TTL, now
         )
         spool.enqueue(envelope)
 
-    def sync_manifest(envelope, args):
+    def sender_destination(envelope, context):
+        """Routable destination for a reply to *envelope*, when known."""
+        if context and context.get("sender_destination_hash"):
+            return context["sender_destination_hash"]
+        return bytes.fromhex(envelope.fields["src"])
+
+    def sync_manifest(envelope, args, context=None):
         decision = engine.receive_manifest(envelope.payload)
-        sender = bytes.fromhex(envelope.fields["src"])
+        reply_to = sender_destination(envelope, context)
         if decision.pull:
             pull_payload = ("\n".join(decision.pull) + "\n").encode()
-            enqueue("sync-pull", "A", pull_payload, RELATION_READ, sender)
+            enqueue("sync-pull", "A", pull_payload, RELATION_READ, reply_to)
         if decision.delta:
-            enqueue("sync-delta", "G", decision.delta, RELATION_WRITE, sender)
+            enqueue("sync-delta", "G", decision.delta, RELATION_WRITE, reply_to)
         if not args.get("no_ack"):
             # answer with our own manifest so the sender discovers local-
             # only edits; flagged no_ack=1 so the exchange terminates
             reply = manifest_envelope(
-                engine, authority, identity_hash, sender, now=_time()
+                engine, authority, identity_hash, reply_to, now=_time()
             )
             reply.fields["args"] += " no_ack=1"
             spool.enqueue(reply)
 
-    def sync_pull(envelope, args):
+    def sync_pull(envelope, args, context=None):
         paths = [path for path in envelope.payload.decode("ascii").split("\n") if path]
         delta = engine.build_pull_delta(paths)
         if delta:
@@ -87,10 +95,10 @@ def build_handlers(engine, spool, authority, identity_hash, ttl=DEFAULT_TTL, now
                 "G",
                 delta,
                 RELATION_WRITE,
-                bytes.fromhex(envelope.fields["src"]),
+                sender_destination(envelope, context),
             )
 
-    def sync_delta(envelope, args):
+    def sync_delta(envelope, args, context=None):
         engine.apply_delta(envelope.payload)
 
     return {

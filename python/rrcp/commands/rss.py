@@ -213,7 +213,7 @@ def make_rss_fetch_handler(
             return int(now())
         return int(now)
 
-    def rss_fetch(envelope, args):
+    def rss_fetch(envelope, args, context=None):
         url = args.get("url")
         if not url:
             raise FetchError("missing url arg")
@@ -237,18 +237,16 @@ def make_rss_fetch_handler(
             state.mark(entry["guid"])
         if entries:
             state.save()
-            _enqueue_delta_reply(envelope, writer.getvalue(), share)
+            _enqueue_delta_reply(envelope, writer.getvalue(), share, context)
 
-    def _enqueue_delta_reply(envelope, payload, share):
+    def _enqueue_delta_reply(envelope, payload, share, context=None):
         from ..cli import _enqueue_delta
 
-        _enqueue_delta(
-            spool,
-            authority,
-            identity_hash,
-            bytes.fromhex(envelope.fields["src"]),
-            share,
-            payload,
+        destination = (
+            context.get("sender_destination_hash")
+            if context and context.get("sender_destination_hash")
+            else bytes.fromhex(envelope.fields["src"])
         )
+        _enqueue_delta(spool, authority, identity_hash, destination, share, payload)
 
     return rss_fetch

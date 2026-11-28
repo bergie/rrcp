@@ -16,6 +16,20 @@ import { RELATION_READ, RELATION_WRITE, ShareAuthority } from './auth.js'
 export const DEFAULT_TTL = 604800
 
 /**
+ * Routable destination for a reply to `envelope`: the sender's transport
+ * destination hash when the convergence layer provided one, else the
+ * sender identity hash (out-of-band ingest).
+ *
+ * @param {any} envelope
+ * @param {{ senderDestinationHash?: Uint8Array|null }|undefined} context
+ * @returns {Uint8Array}
+ */
+function senderDestination(envelope, context) {
+  if (context && context.senderDestinationHash) return context.senderDestinationHash
+  return hexToBytes(envelope.fields.src)
+}
+
+/**
  * Build one sync-manifest job toward `peerHash`, bumping the share seq
  * (mirrors python/rrcp/cli.py manifest_envelope).
  *
@@ -100,20 +114,20 @@ export function buildHandlers(engine, spool, authority, identityHash, options = 
      * @param {any} envelope
      * @param {Record<string, string>} _args
      */
-    'sync-manifest': async (envelope, args) => {
+    'sync-manifest': async (envelope, args, context) => {
       const decision = await engine.receiveManifest(envelope.payload)
-      const sender = hexToBytes(envelope.fields.src)
+      const replyTo = senderDestination(envelope, context)
       if (decision.pull.length) {
         const pullPayload = new TextEncoder().encode(decision.pull.join('\n') + '\n')
-        await enqueue('sync-pull', 'A', pullPayload, RELATION_READ, sender)
+        await enqueue('sync-pull', 'A', pullPayload, RELATION_READ, replyTo)
       }
       if (decision.delta.length) {
-        await enqueue('sync-delta', 'G', decision.delta, RELATION_WRITE, sender)
+        await enqueue('sync-delta', 'G', decision.delta, RELATION_WRITE, replyTo)
       }
       if (!args.no_ack) {
         // answer with our own manifest so the sender discovers local-only
         // edits; flagged no_ack=1 so the exchange terminates
-        const reply = await manifestEnvelope(engine, authority, identityHash, sender)
+        const reply = await manifestEnvelope(engine, authority, identityHash, replyTo)
         reply.fields.args += ' no_ack=1'
         await spool.enqueue(reply)
       }
@@ -123,20 +137,14 @@ export function buildHandlers(engine, spool, authority, identityHash, options = 
      * @param {any} envelope
      * @param {Record<string, string>} _args
      */
-    'sync-pull': async (envelope, _args) => {
+    'sync-pull': async (envelope, _args, context) => {
       const paths = new TextDecoder()
         .decode(envelope.payload)
         .split('\n')
         .filter((path) => path)
       const delta = await engine.buildPullDelta(paths)
       if (delta.length) {
-        await enqueue(
-          'sync-delta',
-          'G',
-          delta,
-          RELATION_WRITE,
-          hexToBytes(envelope.fields.src),
-        )
+        await enqueue('sync-delta', 'G', delta, RELATION_WRITE, senderDestination(envelope, context))
       }
     },
 
@@ -144,7 +152,7 @@ export function buildHandlers(engine, spool, authority, identityHash, options = 
      * @param {any} envelope
      * @param {Record<string, string>} _args
      */
-    'sync-delta': async (envelope, _args) => {
+    'sync-delta': async (envelope, _args, _context) => {
       await engine.applyDelta(envelope.payload)
     },
   }
