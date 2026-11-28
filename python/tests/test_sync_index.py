@@ -77,14 +77,14 @@ class FileEntryTests(unittest.TestCase):
         for path in (
             "My Notes/2026-11-28 Log.md",
             "notes/Zettelkästen ✓.md",
-            'weird \\ "quoted".md',
+            'weird "quoted".md',
         ):
             entry = FileEntry(path=path, sha256=digest(1), mtime=1, size=1, ver={"a": 1})
             parsed = FileEntry.from_line(entry.to_line())
             self.assertEqual(parsed.path, path)
 
     def test_unsafe_paths_rejected(self):
-        for path in ("/etc/passwd", "../escape", "ok/../bad", ""):
+        for path in ("/etc/passwd", "../escape", "ok/../bad", "", "win\\path.md", "a\\../../b"):
             with self.assertRaises(ShareIndexError):
                 FileEntry(path=path, sha256=digest(1), mtime=0, size=0, ver={"a": 1})
 

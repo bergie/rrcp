@@ -31,7 +31,7 @@ class DeltaWriterTests(unittest.TestCase):
 
     def test_writer_rejects_unsafe_paths(self):
         writer = DeltaWriter()
-        for path in ("/abs.md", "../up.md", "mid/../dle.md", "", "a\nb.md"):
+        for path in ("/abs.md", "../up.md", "mid/../dle.md", "", "a\nb.md", "win\\path.md"):
             with self.assertRaises(DeltaError):
                 writer.add_file(path, b"x", mtime=0, ver={"a": 1})
             with self.assertRaises(DeltaError):
@@ -39,12 +39,13 @@ class DeltaWriterTests(unittest.TestCase):
 
     def test_spaces_and_unicode_roundtrip(self):
         # real-world note names: Obsidian titles commonly contain spaces,
-        # unicode, and quotes-adjacent characters
+        # unicode, and quotes-adjacent characters (backslashes are not
+        # syncable: they are separators on Windows peers)
         writer = DeltaWriter()
         paths = (
             "My Notes/2026-11-28 Log.md",
             "notes/Zettelkästen ✓.md",
-            'weird \\ "quoted".md',
+            'weird "quoted".md',
         )
         for i, path in enumerate(paths):
             writer.add_file(path, f"content {i}".encode(), mtime=i, ver={"a": i + 1})
@@ -150,7 +151,7 @@ class BuildDeltaHelperTests(unittest.TestCase):
     def test_validate_rel_path(self):
         validate_rel_path("gear/anchor-watch.md")
         validate_rel_path("My Notes/spacey name.md")  # spaces are legal now
-        for path in ("/abs", "..", "a/../b", "a//b", "a\nb"):
+        for path in ("/abs", "..", "a/../b", "a//b", "a\nb", "a\\b", "a\\../b"):
             with self.assertRaises(DeltaError):
                 validate_rel_path(path)
 

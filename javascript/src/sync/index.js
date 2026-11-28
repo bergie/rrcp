@@ -105,7 +105,12 @@ export class FileEntry {
    * @param {boolean} [deleted]
    */
   constructor(path, sha256, mtime, size, ver, deleted = false) {
-    if (!path || path.startsWith("/") || path.split("/").includes("..")) {
+    if (
+      !path ||
+      path.startsWith("/") ||
+      path.split("/").includes("..") ||
+      /[\\\n\r\x00]/.test(path)
+    ) {
       throw new ShareIndexError(`unsafe share path: ${JSON.stringify(path)}`);
     }
     if (!SHA256_RE.test(sha256)) {

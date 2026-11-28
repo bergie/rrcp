@@ -91,7 +91,12 @@ class FileEntry:
     """One ``path=...`` line of the share index."""
 
     def __init__(self, path, sha256, mtime, size, ver, deleted=False):
-        if not path or path.startswith("/") or ".." in path.split("/"):
+        if (
+            not path
+            or path.startswith("/")
+            or ".." in path.split("/")
+            or any(ch in path for ch in ("\\", "\n", "\r", "\x00"))
+        ):
             raise ShareIndexError(f"unsafe share path: {path!r}")
         if not _SHA256_RE.match(sha256):
             raise ShareIndexError(f"malformed sha256 for {path!r}")

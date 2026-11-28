@@ -40,8 +40,10 @@ def validate_rel_path(path):
     """Enforce the §8 path traversal guard for share-relative paths.
 
     Spaces and non-ASCII characters are legal (quoted/UTF-8 on the wire);
-    absolute paths, traversal segments, empty segments, and line-framing
-    characters are not.
+    absolute paths, traversal segments, empty segments, line-framing
+    characters, and backslashes are not. Backslashes are rejected because
+    Windows filesystems treat them as separators, so ``a\\..\\..\\b``
+    would escape the share root there despite passing the ``/`` checks.
     """
     if (
         not path
@@ -49,7 +51,7 @@ def validate_rel_path(path):
         or any(part in ("", ".", "..") for part in path.split("/"))
     ):
         raise DeltaError(f"unsafe share path: {path!r}")
-    if any(ch in path for ch in ("\n", "\r", "\x00")):
+    if any(ch in path for ch in ("\\", "\n", "\r", "\x00")):
         raise DeltaError(f"share paths must not contain framing characters: {path!r}")
 
 

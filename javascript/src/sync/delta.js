@@ -23,8 +23,10 @@ export class DeltaError extends Error {}
 /**
  * Enforce the §8 path traversal guard for share-relative paths. Spaces
  * and non-ASCII characters are legal (quoted/UTF-8 on the wire);
- * absolute paths, traversal segments, empty segments, and line-framing
- * characters are not.
+ * absolute paths, traversal segments, empty segments, line-framing
+ * characters, and backslashes are not. Backslashes are rejected because
+ * Windows filesystems treat them as separators, so `a\..\..\b` would
+ * escape the share root there despite passing the `/` checks.
  *
  * @param {string} path
  */
@@ -37,7 +39,7 @@ export function validateRelPath(path) {
     throw new DeltaError(`unsafe share path: ${JSON.stringify(path)}`);
   }
   // biome-ignore lint/suspicious/noControlCharactersInRegex: framing characters are exactly what must be rejected in share paths
-  if (/[\n\r\x00]/.test(path)) {
+  if(/[\\\n\r\x00]/.test(path)) {
     throw new DeltaError(
       `share paths must not contain framing characters: ${JSON.stringify(path)}`,
     );

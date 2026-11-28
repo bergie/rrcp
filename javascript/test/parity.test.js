@@ -17,6 +17,7 @@ import {
   FileEntry,
   formatVer,
   parseVer,
+  ShareIndexError,
   SyncIndex,
   Verdict,
 } from "../src/sync/index.js";
@@ -173,7 +174,14 @@ test("parity: buildDelta helper matches DeltaWriter output", () => {
 
 test("parity: unsafe paths rejected; spaces and unicode legal", () => {
   const writer = new DeltaWriter();
-  for (const path of ["/abs.md", "../up.md", "mid/../dle.md", "", "a\nb.md"]) {
+  for (const path of [
+    "/abs.md",
+    "../up.md",
+    "mid/../dle.md",
+    "",
+    "a\nb.md",
+    "win\\path.md",
+  ]) {
     assert.throws(() => validateRelPath(path), DeltaError, path);
     assert.throws(
       () =>
@@ -199,4 +207,25 @@ test("parity: unsafe paths rejected; spaces and unicode legal", () => {
     events.map((event) => event.path),
     [...paths, "old draft final.md"],
   );
+});
+
+test("parity: FileEntry rejects traversal and backslash share paths", () => {
+  const digest = "a".repeat(64);
+  for (const path of [
+    "/etc/passwd",
+    "../escape",
+    "ok/../bad",
+    "",
+    "win\\path.md",
+    "a\\../../b",
+  ]) {
+    assert.throws(
+      () => new FileEntry(path, digest, 0, 0, { a: 1 }),
+      ShareIndexError,
+      path,
+    );
+  }
+  // quoted round-trip still works for quote-containing names
+  const entry = new FileEntry('weird "quoted".md', digest, 1, 1, { a: 1 });
+  assert.equal(FileEntry.fromLine(entry.toLine()).path, entry.path);
 });
