@@ -91,8 +91,23 @@ def _entry_summary(element):
 def _entry_date(element, fetched_at):
     for child in element:
         if _local(child.tag) in ("pubDate", "published", "updated", "date"):
-            return _text_of(child)
+            raw = _text_of(child)
+            if raw:
+                return _normalize_date(raw)
     return time.strftime("%Y-%m-%d", time.gmtime(fetched_at))
+
+
+def _normalize_date(raw):
+    """RFC 2822 / ISO-8601 feed dates to ``YYYY-MM-DD``; raw otherwise."""
+    try:
+        from email.utils import parsedate_to_datetime
+
+        return parsedate_to_datetime(raw).date().isoformat()
+    except (TypeError, ValueError):
+        try:
+            return time.strftime("%Y-%m-%d", time.strptime(raw[:10], "%Y-%m-%d"))
+        except ValueError:
+            return raw
 
 
 def parse_feed(data, fetched_at=None):

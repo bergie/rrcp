@@ -15,7 +15,7 @@ RSS_SAMPLE = """<?xml version="1.0"?>
   <title>Engine hours logged</title>
   <link>https://example.org/log/1</link>
   <guid>urn:log:1</guid>
-  <pubDate>Wed, 26 Nov 2026 08:00:00 GMT</pubDate>
+  <pubDate>Thu, 26 Nov 2026 08:00:00 GMT</pubDate>
   <description>&lt;p&gt;Ran the &lt;b&gt;engine&lt;/b&gt; for 3 hours.&lt;/p&gt;</description>
 </item>
 <item>
@@ -47,7 +47,7 @@ class ParseFeedTests(unittest.TestCase):
         self.assertEqual(entries[0]["title"], "Engine hours logged")
         self.assertEqual(entries[0]["link"], "https://example.org/log/1")
         self.assertEqual(entries[0]["guid"], "urn:log:1")
-        self.assertEqual(entries[0]["date"], "Wed, 26 Nov 2026 08:00:00 GMT")
+        self.assertEqual(entries[0]["date"], "2026-11-26")  # RFC 2822 normalized
 
     def test_atom_entries(self):
         entries = parse_feed(ATOM_SAMPLE.encode(), fetched_at=1795679520.0)

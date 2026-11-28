@@ -117,14 +117,26 @@ class Transport:
     def _link_established(self, link):
         self.links.append(link)
         self.events.append(("link-established", link.get_remote_identity()))
+        link.set_link_closed_callback(lambda closed: self._link_closed(closed))
         link.set_resource_strategy(RNS.Link.ACCEPT_APP)
         link.set_resource_callback(lambda resource: True)
         link.set_resource_concluded_callback(self._resource_concluded)
         self.drain(link)
 
+    def _link_closed(self, closed):
+        """Prune a dead link so the daemon reconnects instead of draining
+        into it forever (observed live: a restarted gateway left the peer
+        holding a stale link and jobs stalled in tx/)."""
+        try:
+            self.links = [link for link in self.links if link != closed]
+        except Exception:  # pylint: disable=broad-except
+            pass
+        self.events.append(("link-closed", None))
+
     def _outbound_established(self, link):
         self.links.append(link)
         self.events.append(("link-established", self.identity))
+        link.set_link_closed_callback(lambda closed: self._link_closed(closed))
         link.set_resource_strategy(RNS.Link.ACCEPT_APP)
         link.set_resource_callback(lambda resource: True)
         link.set_resource_concluded_callback(self._resource_concluded)
