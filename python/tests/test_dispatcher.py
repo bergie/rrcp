@@ -232,6 +232,23 @@ class DispatcherTests(unittest.TestCase):
         with open(os.path.join(self.spool.root, "state", "xferlog")) as handle:
             self.assertTrue(handle.read().strip().endswith("rejected:cap-denied"))
 
+    def test_oversized_rx_file_consumed_without_reading(self):
+        # files can land in rx/ past the ingest bound only via a lenient
+        # sneakernet drop; they are consumed un-read rather than loaded
+        import rrcp.dispatcher as dispatcher_module
+
+        original = dispatcher_module.MAX_ENVELOPE_BYTES
+        dispatcher_module.MAX_ENVELOPE_BYTES = 8
+        try:
+            with open(os.path.join(self.spool.root, "rx", "big-00000000.rrcp"), "wb") as handle:
+                handle.write(b"x" * 32)
+            receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
+            self.assertEqual(receipts[0].status, "rejected")
+            self.assertEqual(receipts[0].reason, "oversized-envelope")
+            self.assertEqual(self.spool.jobs("rx"), [])
+        finally:
+            dispatcher_module.MAX_ENVELOPE_BYTES = original
+
     def test_bearer_recorded(self):
         self.receive(self.make_envelope())
         self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer), bearer="tcp")

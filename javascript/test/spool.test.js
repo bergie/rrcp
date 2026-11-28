@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { Envelope, parse, Spool, SpoolError } from "../src/index.js";
+import { Envelope, EnvelopeError, parse, Spool, SpoolError } from "../src/index.js";
 
 /**
  * @param {Record<string, string>} [overrides]
@@ -186,4 +186,16 @@ test("malformed markers rejected", async () => {
   for (const marker of ["", "zz", "a".repeat(63), "../escape"]) {
     await assert.rejects(() => spool.markSeen(marker), SpoolError, marker);
   }
+});
+
+test("receive refuses envelopes past the ingest bound", async () => {
+  // §8 resource bounds: hostile oversized envelopes are refused before
+  // parsing, and nothing is written to rx/
+  const { spool } = await makeSpool();
+  await spool.ready;
+  const oversized = new Uint8Array(17 * 1024 * 1024);
+  await assert.rejects(() => spool.receive(oversized), EnvelopeError);
+  const names = [];
+  for await (const name of await opendir(join(spool.root, "rx"))) names.push(name);
+  assert.deepEqual(names, []);
 });

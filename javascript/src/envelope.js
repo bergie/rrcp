@@ -58,6 +58,15 @@ const ASCII_RE = /^[\x20-\x7e]*$/;
 export class EnvelopeError extends Error {}
 
 /**
+ * Upper bound on ingestible envelope size (header + payload). This is a
+ * hostile-input guard, not the bearer's `max_bytes` policy (§4.1): a
+ * peer pushing a multi-gigabyte envelope must not be able to exhaust
+ * memory or disk on a receiver. Generous enough for any legitimate
+ * bundled sync-delta.
+ */
+export const MAX_ENVELOPE_BYTES = 16 * 1024 * 1024;
+
+/**
  * A parsed or to-be-serialized RRCP job envelope.
  *
  * `fields` holds the known header fields, `extras` any unknown `key=value`

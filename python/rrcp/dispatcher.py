@@ -13,6 +13,7 @@ import threading
 import time
 
 from .auth import AuthorizationError, authorization_target
+from .envelope import MAX_ENVELOPE_BYTES
 from .envelope import EnvelopeError
 from .envelope import parse as parse_envelope
 
@@ -148,6 +149,16 @@ class Dispatcher:
         started = time.monotonic()
         now = self._time() if now is None else int(now)
         size = os.path.getsize(path)
+        if size > MAX_ENVELOPE_BYTES:
+            # files can land in rx/ past the ingest bound only via a
+            # lenient sneakernet drop (§4.3); consume them without reading
+            os.remove(path)
+            duration_ms = int((time.monotonic() - started) * 1000)
+            envelope = _MalformedEnvelope(os.path.basename(path))
+            self._log(now, envelope, size, duration_ms, bearer, "rejected", "oversized-envelope")
+            return Receipt(
+                envelope, "rejected", reason="oversized-envelope", size=size, duration_ms=duration_ms
+            )
         try:
             with open(path, "rb") as handle:
                 envelope = parse_envelope(handle.read())

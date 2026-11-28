@@ -8,7 +8,7 @@
 // capability for the authenticated sender.
 
 import { AuthorizationError, authorizationTarget } from "./auth.js";
-import { EnvelopeError, parse as parseEnvelope } from "./envelope.js";
+import { EnvelopeError, MAX_ENVELOPE_BYTES, parse as parseEnvelope } from "./envelope.js";
 import { joinPath } from "./paths.js";
 import { sha256Hex } from "./sha256.js";
 
@@ -173,6 +173,27 @@ export class Dispatcher {
     const size = (await this.spool.fs.stat(path)).size;
     /** @type {any} */
     let envelope;
+    if (size > MAX_ENVELOPE_BYTES) {
+      // files can land in rx/ past the ingest bound only via a lenient
+      // sneakernet drop (§4.3); consume them without reading
+      await this.spool.fs.unlink(path);
+      const durationMs = Date.now() - started;
+      envelope = new MalformedEnvelope(path.split("/").pop() || path);
+      await this._log(
+        resolvedNow,
+        envelope,
+        size,
+        durationMs,
+        bearer,
+        "rejected",
+        "oversized-envelope",
+      );
+      return new Receipt(envelope, "rejected", {
+        reason: "oversized-envelope",
+        size,
+        durationMs,
+      });
+    }
     try {
       envelope = parseEnvelope(await this.spool.fs.readFile(path));
     } catch (error) {

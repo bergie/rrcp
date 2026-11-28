@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from rrcp import Envelope, Spool, SpoolError, parse
+from rrcp import Envelope, EnvelopeError, Spool, SpoolError, parse
 from tests.test_envelope import make_fields
 
 
@@ -129,6 +129,36 @@ class SpoolSeenTests(unittest.TestCase):
         for marker in ("", "zz", "a" * 63, "../escape"):
             with self.assertRaises(SpoolError):
                 self.spool.mark_seen(marker)
+
+
+class SpoolIngestBoundTests(unittest.TestCase):
+    """§8 resource bounds: hostile oversized envelopes are refused."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.spool = Spool(os.path.join(self._tmp.name, "spool"))
+
+    def test_receive_refuses_oversized_envelopes(self):
+        # simulate a giant payload without allocating it: shrink the
+        # bound for the test via the spool module's imported constant
+        import rrcp.spool as spool_module
+
+        envelope = make_envelope()
+        wire = envelope.serialize()
+        original = spool_module.MAX_ENVELOPE_BYTES
+        spool_module.MAX_ENVELOPE_BYTES = len(wire) - 1
+        try:
+            with self.assertRaises(EnvelopeError):
+                self.spool.receive(wire + b"x")
+            self.assertEqual(os.listdir(os.path.join(self.spool.root, "rx")), [])
+        finally:
+            spool_module.MAX_ENVELOPE_BYTES = original
+
+    def test_receive_accepts_envelopes_at_the_bound(self):
+        envelope = Envelope(make_fields(), payload=b"x" * 64)
+        received = self.spool.receive(envelope.serialize())
+        self.assertEqual(received.id, envelope.id)
 
 
 if __name__ == "__main__":

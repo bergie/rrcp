@@ -330,3 +330,24 @@ test("unattested link senders are rejected, sneakernet falls back to src", async
     await h.cleanup();
   }
 });
+
+test("oversized rx/ files are consumed without reading", async () => {
+  // files can land in rx/ past the ingest bound only via a lenient
+  // sneakernet drop; they are consumed un-read rather than loaded
+  const h = await Harness.make();
+  try {
+    await h.spool.ready;
+    await writeFile(
+      join(h.spool.root, "rx", "big-00000000.rrcp"),
+      Buffer.alloc(17 * 1024 * 1024),
+    );
+    const receipts = await h.dispatcher.processRx({
+      senderHash: peerBytes(h.peer),
+    });
+    assert.equal(receipts[0].status, "rejected");
+    assert.equal(receipts[0].reason, "oversized-envelope");
+    assert.equal((await readdir(join(h.spool.root, "rx"))).length, 0);
+  } finally {
+    await h.cleanup();
+  }
+});

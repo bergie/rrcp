@@ -10,7 +10,7 @@ job. ``tx/`` ordering is plain lexicographical filename order, which the
 import os
 import re
 
-from .envelope import parse
+from .envelope import EnvelopeError, MAX_ENVELOPE_BYTES, parse
 
 _SEEN_RE = re.compile(r"^[0-9a-f]{64}$|^[0-9a-f]{32}-[0-9a-f]{8}$")
 
@@ -126,11 +126,14 @@ class Spool:
         """Parse inbound envelope bytes and atomically move them into ``rx/``.
 
         Used by convergence layers and sneakernet ingest (§4.1, §4.3):
-        the payload must parse and pass integrity verification, otherwise
-        :class:`EnvelopeError` is raised and nothing is written. Duplicate
-        deliveries overwrite in ``rx/`` — replay protection happens at
-        dispatch time against ``seen/`` (§5).
+        the payload must parse, pass integrity verification, and fit the
+        ingest bound (§8 resource bounds), otherwise :class:`EnvelopeError`
+        is raised and nothing is written. Duplicate deliveries overwrite
+        in ``rx/`` — replay protection happens at dispatch time against
+        ``seen/`` (§5).
         """
+        if len(data) > MAX_ENVELOPE_BYTES:
+            raise EnvelopeError(f"envelope exceeds ingest bound: {len(data)} bytes")
         envelope = parse(data)
         staging = os.path.join(self._dir("tmp"), envelope.filename)
         _write_sync(staging, data)

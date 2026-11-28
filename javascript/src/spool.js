@@ -10,7 +10,7 @@
 // (`src/fs/node.js`) so the spool also runs in browsers.
 
 import { join } from "node:path";
-import { parse } from "./envelope.js";
+import { EnvelopeError, MAX_ENVELOPE_BYTES, parse } from "./envelope.js";
 import { nodeFs } from "./fs/node.js";
 
 const SEEN_RE = /^([0-9a-f]{64}|[0-9a-f]{32}-[0-9a-f]{8})$/;
@@ -120,13 +120,18 @@ export class Spool {
 
   /**
    * Parse inbound envelope bytes and atomically move them into `rx/`
-   * (§4.1, §4.3 ingest). Duplicate deliveries overwrite in `rx/` —
-   * replay protection happens at dispatch time against `seen/` (§5).
+   * (§4.1, §4.3 ingest). The payload must parse, pass integrity
+   * verification, and fit the ingest bound (§8 resource bounds).
+   * Duplicate deliveries overwrite in `rx/` — replay protection happens
+   * at dispatch time against `seen/` (§5).
    *
    * @param {Uint8Array} data
    * @returns {Promise<import('./envelope.js').Envelope>}
    */
   async receive(data) {
+    if (data.length > MAX_ENVELOPE_BYTES) {
+      throw new EnvelopeError(`envelope exceeds ingest bound: ${data.length} bytes`);
+    }
     const envelope = parse(data);
     await this.ready;
     const staging = join(this.root, "tmp", envelope.filename);
