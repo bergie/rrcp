@@ -69,6 +69,14 @@ def build_handlers(engine, spool, authority, identity_hash, ttl=DEFAULT_TTL, now
             enqueue("sync-pull", "A", pull_payload, RELATION_READ, sender)
         if decision.delta:
             enqueue("sync-delta", "G", decision.delta, RELATION_WRITE, sender)
+        if not args.get("no_ack"):
+            # answer with our own manifest so the sender discovers local-
+            # only edits; flagged no_ack=1 so the exchange terminates
+            reply = manifest_envelope(
+                engine, authority, identity_hash, sender, now=_time()
+            )
+            reply.fields["args"] += " no_ack=1"
+            spool.enqueue(reply)
 
     def sync_pull(envelope, args):
         paths = [path for path in envelope.payload.decode("ascii").split("\n") if path]

@@ -16,6 +16,37 @@ import { RELATION_READ, RELATION_WRITE, ShareAuthority } from './auth.js'
 export const DEFAULT_TTL = 604800
 
 /**
+ * Build one sync-manifest job toward `peerHash`, bumping the share seq
+ * (mirrors python/rrcp/cli.py manifest_envelope).
+ *
+ * @param {import('./sync/engine.js').SyncEngine} engine
+ * @param {ShareAuthority} authority
+ * @param {Uint8Array} identityHash
+ * @param {Uint8Array} peerHash
+ * @returns {Promise<Envelope>}
+ */
+async function manifestEnvelope(engine, authority, identityHash, peerHash) {
+  const baseSeq = engine.index.seq
+  engine.index.bumpSeq()
+  const envelope = new Envelope(
+    {
+      v: '1',
+      id: randomId(),
+      grade: 'A',
+      src: bytesToHex(identityHash),
+      dst: bytesToHex(peerHash),
+      created: String(Math.trunc(Date.now() / 1000)),
+      ttl: String(DEFAULT_TTL),
+      cmd: 'sync-manifest',
+      args: `share=${engine.index.share} base_seq=${baseSeq} new_seq=${engine.index.seq}`,
+      cap: await authority.mint(RELATION_WRITE, identityHash),
+    },
+    engine.manifestPayload(),
+  )
+  return envelope
+}
+
+/**
  * Wire the allowlisted §6.2 handlers to reply-job enqueueing.
  *
  * @param {import('./sync/engine.js').SyncEngine} engine
@@ -69,7 +100,7 @@ export function buildHandlers(engine, spool, authority, identityHash, options = 
      * @param {any} envelope
      * @param {Record<string, string>} _args
      */
-    'sync-manifest': async (envelope, _args) => {
+    'sync-manifest': async (envelope, args) => {
       const decision = await engine.receiveManifest(envelope.payload)
       const sender = hexToBytes(envelope.fields.src)
       if (decision.pull.length) {
@@ -78,6 +109,13 @@ export function buildHandlers(engine, spool, authority, identityHash, options = 
       }
       if (decision.delta.length) {
         await enqueue('sync-delta', 'G', decision.delta, RELATION_WRITE, sender)
+      }
+      if (!args.no_ack) {
+        // answer with our own manifest so the sender discovers local-only
+        // edits; flagged no_ack=1 so the exchange terminates
+        const reply = await manifestEnvelope(engine, authority, identityHash, sender)
+        reply.fields.args += ' no_ack=1'
+        await spool.enqueue(reply)
       }
     },
 

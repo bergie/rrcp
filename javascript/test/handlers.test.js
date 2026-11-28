@@ -112,6 +112,7 @@ test('bidirectional handler loop converges and reaches quiescence', async () => 
     await alice.spool.enqueue(manifest)
 
     // simulated link: exchange jobs between the two spools until quiet
+    // (reply-manifests carry no_ack=1, so the loop terminates)
     async function exchange(spoolFrom, spoolTo) {
       let moved = 0
       for (const { path } of await spoolFrom.jobs('tx')) {
@@ -182,12 +183,20 @@ test('daemon-issued reply jobs carry the correct cap relations', async () => {
       new TextEncoder().encode(new FileEntry('ghost.md', '0'.repeat(64), T0, 1, { bob: 1 }).toLine() + '\n'),
     )
     await handlers['sync-manifest'](manifest, { share: 'notes' })
-    // ghost.md is remote-new and unknown: alice queues a sync-pull (read cap)
+    // ghost.md is remote-new and unknown: alice queues a sync-pull (read
+    // cap) plus her own reply-manifest (no_ack=1)
     const jobs = await alice.spool.jobs('tx')
-    assert.equal(jobs.length, 1)
-    assert.equal(jobs[0].envelope.cmd, 'sync-pull')
-    assert.equal(jobs[0].envelope.grade, 'A')
-    assert.ok(jobs[0].envelope.fields.cap.length > 32)
+    assert.equal(jobs.length, 2)
+    const pull = jobs.find(({ envelope }) => envelope.cmd === 'sync-pull')
+    assert.ok(pull)
+    assert.equal(pull.envelope.grade, 'A')
+    assert.ok(pull.envelope.fields.cap.length > 32)
+    const ack = jobs.find(({ envelope }) => envelope.cmd === 'sync-manifest')
+    assert.ok(ack)
+    assert.ok(ack.envelope.fields.args.includes('no_ack=1'))
+    // a no_ack manifest never triggers a counter-reply
+    await handlers['sync-manifest'](ack.envelope, { share: 'notes', no_ack: '1' })
+    assert.equal((await alice.spool.jobs('tx')).length, 2)
     void authority
     void delta
   } finally {

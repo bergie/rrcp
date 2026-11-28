@@ -201,12 +201,60 @@ class HandlerConvergenceTests(unittest.TestCase):
         )
         handlers["sync-manifest"](manifest_alice, {"share": "notes"})
         jobs = spool_b.jobs("tx")
-        self.assertEqual(len(jobs), 1)
-        reply = jobs[0][0]
-        self.assertEqual(reply.cmd, "sync-pull")
+        # two handler calls: each yields a reply-manifest, plus the
+        # sync-pull for alice's remote-new path
+        self.assertEqual(len(jobs), 3)
+        pull = next(envelope for envelope, _ in jobs if envelope.cmd == "sync-pull")
         # the reply is addressed to alice — the manifest's src — even
         # though build_handlers was never told about alice
-        self.assertEqual(reply.fields["dst"], alice_hash.hex())
+        self.assertEqual(pull.fields["dst"], alice_hash.hex())
+
+    def test_manifest_exchange_terminates_via_no_ack(self):
+        owner_key, owner_pem, owner_hash = _owner()
+        alice_hash = _identity(1)
+        bob_hash = _identity(4)
+        base = tempfile.mkdtemp(prefix="rrcp-noack-")
+        self.addCleanup(
+            lambda: __import__("shutil").rmtree(base, ignore_errors=True)
+        )
+        spool_b, engine_b, _ = make_node(
+            "bob", owner_key, owner_pem, owner_hash, bob_hash, base
+        )
+        authority = ShareAuthority("notes", owner_key, owner_hash, salt=SALT)
+        from rrcp import Envelope
+        from rrcp.auth import RELATION_WRITE
+
+        handlers = build_handlers(
+            engine_b, spool_b, authority, bob_hash, now=T0 + 60
+        )
+        manifest = Envelope(
+            {
+                "v": "1",
+                "id": "0000000e",
+                "grade": "A",
+                "src": alice_hash.hex(),
+                "dst": bob_hash.hex(),
+                "created": str(T0 + 60),
+                "ttl": "604800",
+                "cmd": "sync-manifest",
+                "args": "share=notes",
+                "cap": authority.mint(RELATION_WRITE, alice_hash),
+            },
+            engine_b.manifest_payload(),
+        )
+        handlers["sync-manifest"](manifest, {"share": "notes"})
+        replies = spool_b.jobs("tx")
+        self.assertEqual(len(replies), 1)
+        ack = replies[0][0]
+        self.assertEqual(ack.cmd, "sync-manifest")
+        self.assertEqual(ack.fields["dst"], alice_hash.hex())
+        self.assertIn("no_ack=1", ack.fields["args"])
+        # a no_ack manifest never triggers a counter-reply: the exchange
+        # terminates after one round (same queued filenames before/after)
+        before = [os.path.basename(path) for _, path in spool_b.jobs("tx")]
+        handlers["sync-manifest"](ack, {"share": "notes", "no_ack": "1"})
+        after = [os.path.basename(path) for _, path in spool_b.jobs("tx")]
+        self.assertEqual(after, before)
 
 
 if __name__ == "__main__":
