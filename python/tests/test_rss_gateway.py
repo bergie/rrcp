@@ -3,8 +3,7 @@ import os
 import tempfile
 import unittest
 
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from tests.support import make_owner
 
 from rrcp import (
     Dispatcher,
@@ -26,26 +25,17 @@ def peer_hex(seed=3):
     return bytes(range(seed, seed + 16)).hex()
 
 
-def _owner():
-    key = Ed25519PrivateKey.from_private_bytes(bytes(range(200, 232)))
-    digest = hashes.Hash(hashes.SHA256())
-    digest.update(key.public_key().public_bytes_raw())
-    return key, digest.finalize()[:16]
-
-
 class RssFetchHandlerTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.spool = Spool(os.path.join(self._tmp.name, "spool"))
-        self.owner_key, self.owner_hash = _owner()
-        self.authority = ShareAuthority(
-            "notes", self.owner_key, self.owner_hash, salt=SALT
-        )
+        self.owner_identity, self.owner_hash = make_owner()
+        self.authority = ShareAuthority("notes", self.owner_identity, salt=SALT)
         self.policy = SharePolicy(
             self.owner_hash,
             salt=SALT,
-            owner_public_key=self.owner_key.public_key().public_bytes_raw(),
+            owner_public_key=self.owner_identity.sig_pub_bytes,
         )
         self.requester = peer_hex(3)
         self.gateway = peer_hex(9)

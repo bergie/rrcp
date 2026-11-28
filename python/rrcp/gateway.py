@@ -13,8 +13,8 @@ import os
 import sys
 import time
 
-from .auth import ShareAuthority
-from .cli import load_owner
+from .auth import ShareAuthority, load_owner, owner_hash_from_public_key, parse_caps, ProvisionedCaps
+from .cli import build_handlers
 from .commands.rss import make_rss_fetch_handler
 from .dispatcher import Dispatcher
 from .spool import Spool
@@ -29,7 +29,22 @@ def build_parser():
     parser.add_argument("--share", default="notes", help="share name for replies and null-sync participation")
     parser.add_argument("--node", required=True, help="this node's name (version-vector origin)")
     parser.add_argument("--identity", required=True, help="RNS Identity file")
-    parser.add_argument("--owner-key", required=True, help="share owner Ed25519 private key (PEM)")
+    owner = parser.add_mutually_exclusive_group(required=True)
+    owner.add_argument(
+        "--owner-key",
+        help="share owner RNS identity file (this node mints its own grants)",
+    )
+    owner.add_argument(
+        "--owner-public-key",
+        help="share owner's 64-byte RNS public key as hex (with --cap tokens)",
+    )
+    parser.add_argument(
+        "--cap",
+        action="append",
+        default=[],
+        metavar="RELATION=TOKEN",
+        help="provisioned grant token (repeat: read=, write=, execute=)",
+    )
     parser.add_argument("--salt", required=True, help="namespace salt (hex)")
     parser.add_argument("--peer", help="optional destination hash to dial proactively")
     parser.add_argument("--rns-config", help="RNS config directory (default: standard location)")
@@ -53,9 +68,22 @@ def build_gateway(args):
 
     spool = Spool(args.spool)
     identity = RNS.Identity.from_file(args.identity)
-    owner_key, owner_hash = load_owner(args.owner_key)
     salt = bytes.fromhex(args.salt)
-    authority = ShareAuthority(args.share, owner_key, owner_hash, salt=salt)
+    if args.owner_key:
+        owner_identity, owner_hash = load_owner(args.owner_key)
+        owner_public_key = owner_identity.sig_pub_bytes
+        authority = ShareAuthority(args.share, owner_identity, salt=salt)
+    else:
+        owner_public_key = bytes.fromhex(args.owner_public_key)
+        owner_hash = owner_hash_from_public_key(owner_public_key)
+        authority = ProvisionedCaps(
+            owner_hash,
+            salt,
+            owner_public_key,
+            identity.hash,
+            share=args.share,
+            caps=parse_caps(args.cap),
+        )
     # the gateway mounts the sync handlers over a null share (an empty
     # scratch root): syncing peers' manifests get proper reply-manifests,
     # and the gateway can even participate as an empty node
@@ -76,18 +104,12 @@ def build_gateway(args):
         )
     dispatcher = Dispatcher(
         spool,
-        policy=_gateway_policy(owner_hash, salt, owner_key),
+        policy=SharePolicy(owner_hash, salt=salt, owner_public_key=owner_public_key),
         handlers=handlers,
     )
     transport = Transport(identity, spool, dispatcher)
     peer_hash = bytes.fromhex(args.peer) if args.peer else None
     return spool, dispatcher, transport, identity, peer_hash
-
-
-def _gateway_policy(owner_hash, salt, owner_key):
-    from .auth import SharePolicy
-
-    return SharePolicy(owner_hash, salt=salt, owner_public_key=owner_key.public_key().public_bytes_raw())
 
 
 def run_gateway(args):
@@ -143,6 +165,17 @@ def main(argv=None):
             bytes.fromhex(args.peer)
         except ValueError:
             parser.error("--peer must be hex")
+    if args.owner_public_key:
+        try:
+            owner_public_key = bytes.fromhex(args.owner_public_key)
+        except ValueError:
+            parser.error("--owner-public-key must be hex")
+        if len(owner_public_key) != 64:
+            parser.error("--owner-public-key must be a 64-byte RNS public key (128 hex chars)")
+    try:
+        parse_caps(args.cap)
+    except ValueError as exc:
+        parser.error(str(exc))
     run_gateway(args)
 
 

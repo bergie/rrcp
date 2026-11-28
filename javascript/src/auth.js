@@ -114,6 +114,21 @@ function base64UrlToBytes(value) {
 }
 
 /**
+ * @param {string} hex
+ * @returns {Uint8Array}
+ */
+function hexToBytes(hex) {
+  if (!/^[0-9a-fA-F]*$/.test(hex) || hex.length % 2 !== 0) {
+    throw new Error("malformed hex");
+  }
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+/**
  * Return the base64url `cap` header value for a signed operation.
  *
  * @param {import('@reticulum/dacar').Operation} operation
@@ -124,7 +139,10 @@ export function encodeCap(operation) {
 }
 
 /**
- * Unpack a base64url `cap` header value back into an Operation.
+ * Unpack a `cap` header value back into an Operation. SPEC.md §3.1
+ * allows `base64url-or-hex` tokens; hex is what the dacar CLI's `grant
+ * --no-apply -o` emits, so its grants can ride RRCP jobs unmodified.
+ * Whitespace around the token is tolerated.
  *
  * @param {string} value
  * @returns {import('@reticulum/dacar').Operation}
@@ -133,14 +151,14 @@ export function decodeCap(value) {
   if (!value) {
     throw new AuthorizationError("missing cap token");
   }
-  let payload;
+  const trimmed = value.trim();
   try {
-    payload = base64UrlToBytes(value);
+    return Operation.fromPayload(base64UrlToBytes(trimmed));
   } catch {
-    throw new AuthorizationError("malformed cap token encoding");
+    // fall through to the hex form
   }
   try {
-    return Operation.fromPayload(payload);
+    return Operation.fromPayload(hexToBytes(trimmed));
   } catch {
     throw new AuthorizationError("malformed cap token payload");
   }
@@ -149,21 +167,24 @@ export function decodeCap(value) {
 /**
  * Issues capability grants for a share on behalf of its owner. The
  * authority holds the owner's `@reticulum/core` Identity and the
- * namespace salt; both are distributed to receivers out-of-band.
+ * namespace salt. The owner hash is the identity's own RNS identity
+ * hash — the issuer convention the dacar CLI and the canonical Python
+ * implementation use, so grant operations verify across all three.
+ * Receivers pin the owner's identity hash and Ed25519 public key plus
+ * the namespace salt out-of-band.
  */
 export class ShareAuthority {
   /**
    * @param {string} share
    * @param {import('@reticulum/core').Identity} ownerIdentity
-   * @param {Uint8Array} ownerHash 16-byte identity hash
    * @param {Uint8Array} [salt]
    * @param {{ now(): bigint }} [clock]
    */
-  constructor(share, ownerIdentity, ownerHash, salt, clock) {
+  constructor(share, ownerIdentity, salt, clock) {
     this.share = share;
     this.objectId = shareObject(share);
     this.ownerIdentity = ownerIdentity;
-    this.ownerHash = ownerHash;
+    this.ownerHash = ownerIdentity.identityHash;
     this.salt = salt ? new Uint8Array(salt) : new Uint8Array(SALT_SIZE);
     this.hasher = new NamespaceHasher(this.salt);
     this.clock = clock || new Clock();

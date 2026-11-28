@@ -13,7 +13,14 @@ import time
 import uuid
 
 from . import Envelope
-from .auth import ShareAuthority, authorization_target
+from .auth import (
+    ProvisionedCaps,
+    ShareAuthority,
+    authorization_target,
+    load_owner,
+    owner_hash_from_public_key,
+    parse_caps,
+)
 from .spool import Spool
 
 
@@ -24,7 +31,22 @@ def build_parser():
     )
     parser.add_argument("--spool", required=True, help="spool directory root")
     parser.add_argument("--identity", required=True, help="RNS Identity file")
-    parser.add_argument("--owner-key", required=True, help="share owner Ed25519 private key (PEM)")
+    owner = parser.add_mutually_exclusive_group(required=True)
+    owner.add_argument(
+        "--owner-key",
+        help="share owner RNS identity file (this node mints its own grants)",
+    )
+    owner.add_argument(
+        "--owner-public-key",
+        help="share owner's 64-byte RNS public key as hex (with --cap tokens)",
+    )
+    parser.add_argument(
+        "--cap",
+        action="append",
+        default=[],
+        metavar="RELATION=TOKEN",
+        help="provisioned grant token (repeat: read=, write=, execute=)",
+    )
     parser.add_argument("--salt", required=True, help="namespace salt (hex)")
     parser.add_argument("--peer", required=True, help="destination transport hash (hex)")
     parser.add_argument("--cmd", required=True, help="command to enqueue (e.g. rss-fetch)")
@@ -41,8 +63,6 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    from .cli import load_owner
-
     import RNS
 
     if len(args.grade) != 1:
@@ -54,6 +74,17 @@ def main(argv=None):
         parser.error("--salt and --peer must be hex")
     if len(peer_hash) != 16:
         parser.error("--peer must be a 32-hex-char transport destination hash")
+    if args.owner_public_key:
+        try:
+            owner_public_key = bytes.fromhex(args.owner_public_key)
+        except ValueError:
+            parser.error("--owner-public-key must be hex")
+        if len(owner_public_key) != 64:
+            parser.error("--owner-public-key must be a 64-byte RNS public key (128 hex chars)")
+    try:
+        parse_caps(args.cap)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     job_args = {}
     for token in args.arg:
@@ -65,10 +96,22 @@ def main(argv=None):
         job_args.setdefault("share", args.share)
 
     identity = RNS.Identity.from_file(args.identity)
-    owner_key, owner_hash = load_owner(args.owner_key)
-    authority = ShareAuthority(
-        job_args.get("share", "default"), owner_key, owner_hash, salt=bytes.fromhex(args.salt)
-    )
+    salt = bytes.fromhex(args.salt)
+    share = job_args.get("share")
+    if args.owner_key:
+        owner_identity, owner_hash = load_owner(args.owner_key)
+        authority = ShareAuthority(share or "default", owner_identity, salt=salt)
+    else:
+        owner_public_key = bytes.fromhex(args.owner_public_key)
+        owner_hash = owner_hash_from_public_key(owner_public_key)
+        authority = ProvisionedCaps(
+            owner_hash,
+            salt,
+            owner_public_key,
+            identity.hash,
+            share=share,
+            caps=parse_caps(args.cap),
+        )
 
     try:
         target = authorization_target(args.cmd, job_args)

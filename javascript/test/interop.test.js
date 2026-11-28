@@ -14,7 +14,6 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import crypto from "node:crypto";
 import {
   mkdir,
   mkdtemp,
@@ -40,7 +39,6 @@ import {
   SharePolicy,
   Spool,
 } from "../src/index.js";
-import { sha256Hex } from "../src/sha256.js";
 import { SyncEngine } from "../src/sync/engine.js";
 import { SyncIndex } from "../src/sync/index.js";
 import { Transport } from "../src/transport.js";
@@ -145,27 +143,16 @@ test("python-to-javascript folder sync over RNS TCP loopback", async () => {
   const readyFile = join(base, "nodeb.ready");
   const logFile = join(base, "nodeb.log");
 
-  // owner keypair: generated here, shared with the Python peer as
-  // PKCS#8 PEM + raw seed; both sides must derive the same issuer hash
-  const { privateKey } = crypto.generateKeyPairSync("ed25519");
-  const jwk = privateKey.export({ format: "jwk" });
-  const seed = Buffer.from(jwk.d, "base64url");
-  const ed25519Pub = Buffer.from(jwk.x, "base64url");
-  const ownerHashHex = sha256Hex(new Uint8Array(ed25519Pub)).slice(0, 32);
-  const ownerPemPath = join(base, "owner.pem");
-  const ownerSeedPath = join(base, "owner-seed.hex");
-  await writeFile(
-    ownerPemPath,
-    privateKey.export({ format: "pem", type: "pkcs8" }),
-  );
-  await writeFile(ownerSeedPath, seed.toString("hex"));
-
-  // the minting Identity wraps the same Ed25519 key the PEM holds
-  // (reticulum-js private layout: 32 bytes x25519 seed, then 32 bytes
-  // Ed25519 seed) so the Python peer verifies our signatures
-  const mintingIdentity = await Identity.fromPrivateKey(
-    new Uint8Array([...seed, ...seed]),
-  );
+  // owner credential: a full RNS identity, shared with the Python peer
+  // as an RNS identity file (the raw 64-byte private-key layout is
+  // interchangeable between reticulum-js and Python Reticulum). The
+  // Dacar issuer hash is the identity hash — the same convention the
+  // dacar CLI uses.
+  const ownerSeed = new Uint8Array(64).map((_, i) => (170 + i) & 0xff);
+  const ownerIdentity = await Identity.fromPrivateKey(ownerSeed);
+  const ownerHashHex = bytesToHex(ownerIdentity.identityHash);
+  const ownerIdentityPath = join(base, "owner.identity");
+  await writeFile(ownerIdentityPath, await ownerIdentity.getPrivateKey());
 
   const childEnv = {
     ...process.env,
@@ -179,7 +166,7 @@ test("python-to-javascript folder sync over RNS TCP loopback", async () => {
       spoolBRoot,
       shareB,
       join(base, "identity-b"), // created by the child when missing
-      ownerPemPath,
+      ownerIdentityPath,
       Buffer.from(SALT).toString("hex"),
       readyFile,
       logFile,
@@ -224,7 +211,7 @@ test("python-to-javascript folder sync over RNS TCP loopback", async () => {
     const policy = new SharePolicy(
       hexToBytes(ownerHashHex),
       SALT,
-      await identityA.getPublicKey(),
+      await ownerIdentity.getPublicKey(),
     );
     const index = new SyncIndex("notes", shareA, "nodejs");
     const engine = new SyncEngine(index, shareA, nodeFs, NOW);
@@ -250,13 +237,7 @@ test("python-to-javascript folder sync over RNS TCP loopback", async () => {
     assert.deepEqual(index.entries["gear/anchor-watch.md"].ver, { nodejs: 1 });
     await stage("scanned");
 
-    const authority = new ShareAuthority(
-      "notes",
-      mintingIdentity,
-      hexToBytes(ownerHashHex),
-      SALT,
-      hlcClock(),
-    );
+    const authority = new ShareAuthority("notes", ownerIdentity, SALT, hlcClock());
     const cap = await authority.mint(RELATION_WRITE, identityA.identityHash);
     const common = {
       v: "1",

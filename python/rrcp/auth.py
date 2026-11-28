@@ -19,6 +19,7 @@ the spool protocol depends on.
 
 import base64
 import binascii
+import hashlib
 
 from dacar.config import Config
 from dacar.crdt import StateVector
@@ -61,6 +62,39 @@ class AuthorizationError(PermissionError):
     """A job's ``cap`` token is missing, malformed, or does not authorize it."""
 
 
+def owner_hash_from_public_key(public_key):
+    """Dacar issuer hash for an RNS identity's public key.
+
+    SHA-256 over the full 64-byte RNS public key (X25519 ‖ Ed25519),
+    truncated to 16 bytes — exactly ``RNS.Identity.hash`` and the issuer
+    convention the dacar CLI uses, so grant operations minted by either
+    side verify on the other.
+    """
+    public_key = bytes(public_key)
+    if len(public_key) != 64:
+        raise ValueError(
+            "an RNS identity public key is 64 bytes (X25519 ‖ Ed25519),"
+            f" got {len(public_key)}"
+        )
+    return hashlib.sha256(public_key).digest()[:16]
+
+
+def load_owner(path):
+    """Load the share-owner RNS identity from an RNS identity file.
+
+    The owner is a full RNS identity (the format ``dacar identity new``
+    and ``rrcp-provision owner`` produce): its identity hash is the Dacar
+    trust anchor / issuer hash, its Ed25519 half signs grant operations.
+    Returns ``(identity, owner_hash)``.
+    """
+    import RNS
+
+    identity = RNS.Identity.from_file(path)
+    if identity is None or identity.sig_prv is None:
+        raise ValueError(f"not a loadable RNS identity with a signing key: {path}")
+    return identity, identity.hash
+
+
 def share_object(share):
     """Return the Dacar object label for *share* (e.g. ``rrcp:sync:notes``)."""
     return f"{SYNC_OBJECT_PREFIX}:{share}"
@@ -97,14 +131,22 @@ def encode_cap(operation):
 
 
 def decode_cap(value):
-    """Unpack a base64url ``cap`` header value back into an Operation."""
+    """Unpack a ``cap`` header value back into an Operation.
+
+    SPEC.md §3.1 allows ``base64url-or-hex`` tokens; hex is what the
+    dacar CLI's ``grant --no-apply -o`` emits, so its grants can ride
+    RRCP jobs unmodified. Whitespace around the token is tolerated.
+    """
     if not value:
         raise AuthorizationError("missing cap token")
+    value = value.strip()
     try:
         payload = base64.urlsafe_b64decode(value.encode("ascii"))
-    except (binascii.Error, ValueError, UnicodeEncodeError) as exc:
-        raise AuthorizationError("malformed cap token encoding") from exc
+        return Operation.from_payload(payload)
+    except (binascii.Error, ValueError, UnicodeEncodeError):
+        pass  # fall through to the hex form
     try:
+        payload = bytes.fromhex(value)
         return Operation.from_payload(payload)
     except ValueError as exc:
         raise AuthorizationError("malformed cap token payload") from exc
@@ -113,16 +155,20 @@ def decode_cap(value):
 class ShareAuthority:
     """Issues capability grants for a share on behalf of its owner.
 
-    The authority owns the owner's Ed25519 signing key and a namespace
-    salt; both must be distributed to receivers out-of-band (receiver
-    config pins the owner's public key and the namespace salt).
+    The authority holds the owner's RNS identity: its identity hash is
+    the Dacar trust anchor / issuer hash and its Ed25519 half signs the
+    grant operations. The identity is the same file format the dacar CLI
+    manages, so owner key material moves between the tools unchanged.
+    Receivers pin the owner's identity hash and Ed25519 public key plus
+    the namespace salt out-of-band.
     """
 
-    def __init__(self, share, owner_key, owner_hash, salt=None, clock=None):
+    def __init__(self, share, owner_identity, salt=None, clock=None):
         self.share = share
         self.object_id = share_object(share)
-        self.owner_key = owner_key
-        self.owner_hash = owner_hash
+        self.owner_identity = owner_identity
+        self.owner_key = owner_identity.sig_prv
+        self.owner_hash = owner_hash_from_public_key(owner_identity.get_public_key())
         self.salt = bytes(salt) if salt is not None else bytes(SALT_SIZE)
         self.hasher = NamespaceHasher(self.salt)
         self.clock = clock if clock is not None else Clock()
@@ -158,6 +204,80 @@ class ShareAuthority:
         )
         signed = operation.sign(self.owner_key)
         return encode_cap(signed)
+
+
+class ProvisionedCaps:
+    """Pre-minted capability tokens for a node that does not hold the
+    owner key — the finer-grained distribution model.
+
+    Tokens are signed GRANT operations minted out-of-band, e.g. by the
+    dacar CLI (``dacar grant <peer> write rrcp:sync:notes --no-apply``)
+    or an owner's :class:`ShareAuthority`, and labeled by the relation
+    they grant. On load, share-relation tokens are verified against the
+    pinned owner key and checked to actually grant this node's identity
+    on the share, so a mistyped or stale token fails fast at startup
+    instead of producing jobs that every receiver rejects. Execute
+    tokens are signature-verified only — the receiving side enforces the
+    command object.
+    """
+
+    def __init__(self, owner_hash, salt, owner_public_key, identity_hash, share=None, caps=None):
+        self.owner_hash = owner_hash
+        self._tokens = dict(caps or {})
+        if share is not None:
+            policy = SharePolicy(owner_hash, salt=salt, owner_public_key=owner_public_key)
+            for relation in (RELATION_READ, RELATION_WRITE):
+                token = self._tokens.get(relation)
+                if token is None:
+                    continue
+                try:
+                    policy.authorize_object(share_object(share), relation, token, identity_hash)
+                except AuthorizationError as exc:
+                    raise ValueError(
+                        f"provisioned {relation} cap does not grant this node on {share}: {exc}"
+                    ) from exc
+
+    def mint(self, relation, grantee_hash):
+        """Return the provisioned token for *relation* (interface twin of
+        :meth:`ShareAuthority.mint`)."""
+        return self._grant(relation)
+
+    def mint_grant(self, object_id, relation, grantee_hash):
+        """Return the provisioned token for *relation* (interface twin of
+        :meth:`ShareAuthority.mint_grant`)."""
+        return self._grant(relation)
+
+    def mint_command(self, cmd, grantee_hash):
+        """Return the provisioned ``execute`` token (interface twin of
+        :meth:`ShareAuthority.mint_command`)."""
+        return self._grant(RELATION_EXECUTE)
+
+    def _grant(self, relation):
+        try:
+            return self._tokens[relation]
+        except KeyError:
+            raise KeyError(f"no provisioned {relation} cap for this node") from None
+
+
+def parse_caps(values):
+    """Parse ``["write=TOKEN", ...]`` CLI values into a relation→token map.
+
+    Recognized relations are the share relations (``read``, ``write``)
+    and ``execute`` for remote-execution commands.
+    """
+    caps = {}
+    for value in values or ():
+        relation, sep, token = value.partition("=")
+        if not sep or not relation or not token or relation in caps:
+            raise ValueError(f"malformed cap provision: {value!r}")
+        if relation not in (RELATION_READ, RELATION_WRITE, RELATION_EXECUTE):
+            raise ValueError(f"unknown relation in cap provision: {relation!r}")
+        if any(ch.isspace() for ch in token):
+            # cap tokens (base64url or hex) never contain whitespace; a
+            # spaced value means tokens were pasted together
+            raise ValueError(f"cap token for {relation!r} contains whitespace")
+        caps[relation] = token
+    return caps
 
 
 class SharePolicy:

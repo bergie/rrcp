@@ -59,26 +59,19 @@ function bytesToHex(bytes) {
  *
  * @param {string} name
  * @param {Identity} ownerIdentity
- * @param {Uint8Array} ownerHash
  * @param {Uint8Array} identityHash
  * @param {string} base
  */
-async function makeNode(name, ownerIdentity, ownerHash, identityHash, base) {
+async function makeNode(name, ownerIdentity, identityHash, base) {
   const spool = new Spool(join(base, `spool-${name}`), nodeFs);
   const shareRoot = join(base, `share-${name}`);
   await mkdir(shareRoot, { recursive: true });
   const index = new SyncIndex("notes", shareRoot, name);
   const engine = new SyncEngine(index, shareRoot, nodeFs, NOW);
   // the owner key here represents the grants issued to THIS node
-  const authority = new ShareAuthority(
-    "notes",
-    ownerIdentity,
-    ownerHash,
-    SALT,
-    hlcClock(),
-  );
+  const authority = new ShareAuthority("notes", ownerIdentity, SALT, hlcClock());
   const policy = new SharePolicy(
-    ownerHash,
+    ownerIdentity.identityHash,
     SALT,
     await ownerIdentity.getPublicKey(),
   );
@@ -93,21 +86,14 @@ test("bidirectional handler loop converges and reaches quiescence", async () => 
   const ownerIdentity = await Identity.fromPrivateKey(
     new Uint8Array(64).map((_, i) => (200 + i) & 0xff),
   );
-  const ownerHash = ownerIdentity.identityHash;
   const aliceHash = identityBytes(1);
   const bobHash = identityBytes(4);
   const base = await mkdtemp(join(tmpdir(), "rrcp-loop-"));
   const cleanup = () => rm(base, { recursive: true, force: true });
 
   try {
-    const alice = await makeNode(
-      "alice",
-      ownerIdentity,
-      ownerHash,
-      aliceHash,
-      base,
-    );
-    const bob = await makeNode("bob", ownerIdentity, ownerHash, bobHash, base);
+    const alice = await makeNode("alice", ownerIdentity, aliceHash, base);
+    const bob = await makeNode("bob", ownerIdentity, bobHash, base);
 
     // alice edits a file
     const doc = join(alice.engine.root, "doc.md");
@@ -117,13 +103,7 @@ test("bidirectional handler loop converges and reaches quiescence", async () => 
     assert.deepEqual(alice.index.entries["doc.md"].ver, { alice: 1 });
 
     // alice announces: manifest job toward bob (as the daemon does on scan)
-    const authority = new ShareAuthority(
-      "notes",
-      ownerIdentity,
-      ownerHash,
-      SALT,
-      hlcClock(),
-    );
+    const authority = new ShareAuthority("notes", ownerIdentity, SALT, hlcClock());
     const manifest = new Envelope(
       {
         v: "1",
@@ -183,27 +163,14 @@ test("daemon-issued reply jobs carry the correct cap relations", async () => {
   const ownerIdentity = await Identity.fromPrivateKey(
     new Uint8Array(64).map((_, i) => (200 + i) & 0xff),
   );
-  const ownerHash = ownerIdentity.identityHash;
   const aliceHash = identityBytes(1);
   const bobHash = identityBytes(4);
   const base = await mkdtemp(join(tmpdir(), "rrcp-loop2-"));
   const cleanup = () => rm(base, { recursive: true, force: true });
   try {
-    const alice = await makeNode(
-      "alice",
-      ownerIdentity,
-      ownerHash,
-      aliceHash,
-      base,
-    );
+    const alice = await makeNode("alice", ownerIdentity, aliceHash, base);
     // pull request and delta push both mint WRITE... pull mints READ:
-    const authority = new ShareAuthority(
-      "notes",
-      ownerIdentity,
-      ownerHash,
-      SALT,
-      hlcClock(),
-    );
+    const authority = new ShareAuthority("notes", ownerIdentity, SALT, hlcClock());
     await writeFile(join(alice.engine.root, "a.md"), Buffer.from("alpha"));
     await alice.engine.scan();
     const delta = await alice.engine.buildPushDelta([
@@ -270,26 +237,13 @@ test("share-mismatched jobs never touch the mounted share", async () => {
   const ownerIdentity = await Identity.fromPrivateKey(
     new Uint8Array(64).map((_, i) => (200 + i) & 0xff),
   );
-  const ownerHash = ownerIdentity.identityHash;
   const aliceHash = identityBytes(1);
   const bobHash = identityBytes(4);
   const base = await mkdtemp(join(tmpdir(), "rrcp-share-"));
   const cleanup = () => rm(base, { recursive: true, force: true });
   try {
-    const bob = await makeNode(
-      "bob",
-      ownerIdentity,
-      ownerHash,
-      bobHash,
-      base,
-    );
-    const booksAuthority = new ShareAuthority(
-      "books",
-      ownerIdentity,
-      ownerHash,
-      SALT,
-      hlcClock(),
-    );
+    const bob = await makeNode("bob", ownerIdentity, bobHash, base);
+    const booksAuthority = new ShareAuthority("books", ownerIdentity, SALT, hlcClock());
     const envelope = new Envelope(
       {
         v: "1",

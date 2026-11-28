@@ -12,8 +12,6 @@ import tempfile
 import unittest
 import uuid
 
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from rrcp import Dispatcher, Envelope, SharePolicy, Spool
 from rrcp.auth import RELATION_WRITE, ShareAuthority
@@ -30,29 +28,22 @@ def _identity(seed):
 
 
 def _owner():
-    from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+    from tests.support import make_owner
 
-    key = Ed25519PrivateKey.from_private_bytes(bytes(range(200, 232)))
-    pem = key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
-    digest = hashes.Hash(hashes.SHA256())
-    digest.update(key.public_key().public_bytes_raw())
-    return key, pem, digest.finalize()[:16]
+    return make_owner()
 
 
-def make_node(name, owner_key, owner_pem, owner_hash, identity_hash, seed_dir):
+def make_node(name, owner_identity, owner_hash, identity_hash, seed_dir):
     """One wired node: spool + engine + dispatcher with reply enqueueing."""
-    from cryptography.hazmat.primitives.serialization import load_pem_private_key
-
     spool = Spool(os.path.join(seed_dir, f"spool-{name}"))
     share_root = os.path.join(seed_dir, f"share-{name}")
     os.makedirs(share_root, exist_ok=True)
     index = SyncIndex(share="notes", root=share_root, node=name)
     engine = SyncEngine(index, share_root)
-    # the owner key here represents the grants issued to THIS node
-    node_key = load_pem_private_key(owner_pem, password=None)
-    authority = ShareAuthority("notes", node_key, owner_hash, salt=SALT)
+    # the owner identity here represents the grants issued to THIS node
+    authority = ShareAuthority("notes", owner_identity, salt=SALT)
     policy = SharePolicy(
-        owner_hash, salt=SALT, owner_public_key=node_key.public_key().public_bytes_raw()
+        owner_hash, salt=SALT, owner_public_key=owner_identity.sig_pub_bytes
     )
     handlers = build_handlers(engine, spool, authority, identity_hash, now=T0 + 60)
     dispatcher = Dispatcher(spool, policy, handlers, now=T0 + 60)
@@ -61,7 +52,7 @@ def make_node(name, owner_key, owner_pem, owner_hash, identity_hash, seed_dir):
 
 class HandlerConvergenceTests(unittest.TestCase):
     def test_bidirectional_loop_converges(self):
-        owner_key, owner_pem, owner_hash = _owner()
+        owner_identity, owner_hash = _owner()
         alice_hash = _identity(1)
         bob_hash = _identity(4)
         base = tempfile.mkdtemp(prefix="rrcp-loop-")
@@ -71,13 +62,13 @@ class HandlerConvergenceTests(unittest.TestCase):
 
         # both nodes get grants from the same owner (the real deployment
         # provisions receivers out-of-band; caps travel on the jobs)
-        alice_grants = ShareAuthority("notes", owner_key, owner_hash, salt=SALT)
+        alice_grants = ShareAuthority("notes", owner_identity, salt=SALT)
 
         spool_a, engine_a, dispatcher_a = make_node(
-            "alice", owner_key, owner_pem, owner_hash, alice_hash, base
+            "alice", owner_identity, owner_hash, alice_hash, base
         )
         spool_b, engine_b, dispatcher_b = make_node(
-            "bob", owner_key, owner_pem, owner_hash, bob_hash, base
+            "bob", owner_identity, owner_hash, bob_hash, base
         )
 
         # alice edits a file
@@ -145,7 +136,7 @@ class HandlerConvergenceTests(unittest.TestCase):
         self.assertEqual(spool_b.jobs("rx"), [])
 
     def test_replies_address_the_triggering_job_sender(self):
-        owner_key, owner_pem, owner_hash = _owner()
+        owner_identity, owner_hash = _owner()
         alice_hash = _identity(1)
         bob_hash = _identity(4)
         base = tempfile.mkdtemp(prefix="rrcp-dst-")
@@ -153,10 +144,10 @@ class HandlerConvergenceTests(unittest.TestCase):
             lambda: __import__("shutil").rmtree(base, ignore_errors=True)
         )
         spool_b, engine_b, _ = make_node(
-            "bob", owner_key, owner_pem, owner_hash, bob_hash, base
+            "bob", owner_identity, owner_hash, bob_hash, base
         )
         # a manifest from alice (bob constructed with no peer knowledge)
-        authority = ShareAuthority("notes", owner_key, owner_hash, salt=SALT)
+        authority = ShareAuthority("notes", owner_identity, salt=SALT)
         from rrcp import Envelope
         from rrcp.auth import RELATION_WRITE
 
@@ -211,7 +202,7 @@ class HandlerConvergenceTests(unittest.TestCase):
         self.assertEqual(pull.fields["dst"], alice_hash.hex())
 
     def test_manifest_exchange_terminates_via_no_ack(self):
-        owner_key, owner_pem, owner_hash = _owner()
+        owner_identity, owner_hash = _owner()
         alice_hash = _identity(1)
         bob_hash = _identity(4)
         base = tempfile.mkdtemp(prefix="rrcp-noack-")
@@ -219,9 +210,9 @@ class HandlerConvergenceTests(unittest.TestCase):
             lambda: __import__("shutil").rmtree(base, ignore_errors=True)
         )
         spool_b, engine_b, _ = make_node(
-            "bob", owner_key, owner_pem, owner_hash, bob_hash, base
+            "bob", owner_identity, owner_hash, bob_hash, base
         )
-        authority = ShareAuthority("notes", owner_key, owner_hash, salt=SALT)
+        authority = ShareAuthority("notes", owner_identity, salt=SALT)
         from rrcp import Envelope
         from rrcp.auth import RELATION_WRITE
 
@@ -263,7 +254,7 @@ class HandlerConvergenceTests(unittest.TestCase):
         # the dispatcher authorizes the claimed object (rrcp:sync:books,
         # which evaluates ALLOW), so the handlers themselves must refuse
         # to run against a different share's local state
-        owner_key, owner_pem, owner_hash = _owner()
+        owner_identity, owner_hash = _owner()
         alice_hash = _identity(1)
         bob_hash = _identity(4)
         base = tempfile.mkdtemp(prefix="rrcp-share-")
@@ -271,9 +262,9 @@ class HandlerConvergenceTests(unittest.TestCase):
             lambda: __import__("shutil").rmtree(base, ignore_errors=True)
         )
         spool_b, engine_b, dispatcher_b = make_node(
-            "bob", owner_key, owner_pem, owner_hash, bob_hash, base
+            "bob", owner_identity, owner_hash, bob_hash, base
         )
-        books_authority = ShareAuthority("books", owner_key, owner_hash, salt=SALT)
+        books_authority = ShareAuthority("books", owner_identity, salt=SALT)
         envelope = Envelope(
             {
                 "v": "1",

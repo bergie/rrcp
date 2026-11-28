@@ -18,8 +18,6 @@ import time
 import unittest
 
 import RNS
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from rrcp import (
     Dispatcher,
@@ -71,12 +69,6 @@ def rns_config(port, *, server):
     return directory
 
 
-def _sha256_pub(public_key):
-    digest = hashes.Hash(hashes.SHA256())
-    digest.update(public_key.public_bytes_raw())
-    return digest.finalize()[:16]
-
-
 def _await(condition, timeout=30, interval=0.2):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -102,18 +94,12 @@ class TransportIntegrationTests(unittest.TestCase):
         err_file = os.path.join(base, "nodeb-err.log")
         events_file = os.path.join(base, "nodeb-events.log")
 
-        # shared provisioning: one share owner, one namespace salt
-        owner_key = Ed25519PrivateKey.generate()
-        owner_hash = _sha256_pub(owner_key.public_key())
-        owner_pem = os.path.join(base, "owner.pem")
-        with open(owner_pem, "wb") as handle:
-            handle.write(
-                owner_key.private_bytes(
-                    serialization.Encoding.PEM,
-                    serialization.PrivateFormat.PKCS8,
-                    serialization.NoEncryption(),
-                )
-            )
+        # shared provisioning: one share owner (an RNS identity file, the
+        # format the dacar CLI manages), one namespace salt
+        owner_identity = RNS.Identity()
+        owner_hash = owner_identity.hash
+        owner_identity_file = os.path.join(base, "owner.identity")
+        owner_identity.to_file(owner_identity_file)
 
         # node identities, generated before either Reticulum starts
         identity_a = RNS.Identity()
@@ -131,7 +117,7 @@ class TransportIntegrationTests(unittest.TestCase):
                 spool_b_root,
                 share_b,
                 os.path.join(base, "identity-b"),
-                owner_pem,
+                owner_identity_file,
                 SALT.hex(),
                 ready_file,
                 log_file,
@@ -153,7 +139,7 @@ class TransportIntegrationTests(unittest.TestCase):
             RNS.Reticulum(cfg_a)
             spool = spool_a
             policy = SharePolicy(
-                owner_hash, salt=SALT, owner_public_key=owner_key.public_key().public_bytes_raw()
+                owner_hash, salt=SALT, owner_public_key=owner_identity.sig_pub_bytes
             )
             index = SyncIndex(share="notes", root=share_a, node="nodea")
             engine = SyncEngine(index, share_a)
@@ -176,7 +162,7 @@ class TransportIntegrationTests(unittest.TestCase):
             engine.scan()
             self.assertEqual(index.entries["gear/anchor-watch.md"].ver, {"nodea": 1})
 
-            authority = ShareAuthority("notes", owner_key, owner_hash, salt=SALT)
+            authority = ShareAuthority("notes", owner_identity, salt=SALT)
             cap = authority.mint(RELATION_WRITE, identity_a.hash)
             src = identity_a.hash.hex()
             common = {

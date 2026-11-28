@@ -16,7 +16,16 @@ import time
 import uuid
 
 from . import Envelope
-from .auth import RELATION_READ, RELATION_WRITE, ShareAuthority, SharePolicy
+from .auth import (
+    ProvisionedCaps,
+    RELATION_READ,
+    RELATION_WRITE,
+    ShareAuthority,
+    SharePolicy,
+    load_owner,
+    owner_hash_from_public_key,
+    parse_caps,
+)
 from .dispatcher import Dispatcher
 from .spool import Spool
 from .sync.engine import SyncEngine
@@ -127,16 +136,31 @@ def build_handlers(engine, spool, authority, identity_hash, ttl=DEFAULT_TTL, now
     }
 
 
-def load_owner(owner_key_file):
-    """Load the share owner's Ed25519 signing key from a PEM file."""
-    from cryptography.hazmat.primitives import hashes, serialization
+def build_owner_material(args, identity_hash, share):
+    """Resolve owner credentials from either ``--owner-key`` (an RNS
+    identity file, minting its own grants) or ``--owner-public-key`` plus
+    provisioned ``--cap`` tokens (a peer that holds only grants).
 
-    owner_key = serialization.load_pem_private_key(
-        open(owner_key_file, "rb").read(), password=None
+    Returns ``(authority, owner_hash, owner_public_key)``; *authority*
+    satisfies the :class:`~rrcp.auth.ShareAuthority` minting interface in
+    both modes.
+    """
+    salt = bytes.fromhex(args.salt)
+    if args.owner_key:
+        owner_identity, owner_hash = load_owner(args.owner_key)
+        authority = ShareAuthority(share, owner_identity, salt=salt)
+        return authority, owner_hash, owner_identity.sig_pub_bytes
+    owner_public_key = bytes.fromhex(args.owner_public_key)
+    owner_hash = owner_hash_from_public_key(owner_public_key)
+    authority = ProvisionedCaps(
+        owner_hash,
+        salt,
+        owner_public_key,
+        identity_hash,
+        share=share,
+        caps=parse_caps(getattr(args, "cap", None)),
     )
-    digest = hashes.Hash(hashes.SHA256())
-    digest.update(owner_key.public_key().public_bytes_raw())
-    return owner_key, digest.finalize()[:16]
+    return authority, owner_hash, owner_public_key
 
 
 def build_node(args):
@@ -148,11 +172,11 @@ def build_node(args):
     os.makedirs(args.share_root, exist_ok=True)
     spool = Spool(args.spool)
     identity = RNS.Identity.from_file(args.identity)
-    owner_key, owner_hash = load_owner(args.owner_key)
-    salt = bytes.fromhex(args.salt)
-    policy = SharePolicy(
-        owner_hash, salt=salt, owner_public_key=owner_key.public_key().public_bytes_raw()
+    authority, owner_hash, owner_public_key = build_owner_material(
+        args, identity.hash, args.share
     )
+    salt = bytes.fromhex(args.salt)
+    policy = SharePolicy(owner_hash, salt=salt, owner_public_key=owner_public_key)
     index_path = os.path.join(spool.root, "state", f"sync-{args.share}.ndb")
     if os.path.exists(index_path):
         with open(index_path) as handle:
@@ -167,7 +191,6 @@ def build_node(args):
         # persist() records the override
         index.max_file_bytes = args.max_file_bytes
     engine = SyncEngine(index, args.share_root, persist_path=index_path)
-    authority = ShareAuthority(args.share, owner_key, owner_hash, salt=salt)
     peer_hash = bytes.fromhex(args.peer) if args.peer else None
     handlers = build_handlers(engine, spool, authority, identity.hash)
     dispatcher = Dispatcher(spool, policy, handlers)
@@ -301,7 +324,22 @@ def main(argv=None):
     parser.add_argument("--share-root", required=True, help="local directory to synchronize")
     parser.add_argument("--node", required=True, help="this node's name in version vectors")
     parser.add_argument("--identity", required=True, help="RNS Identity file")
-    parser.add_argument("--owner-key", required=True, help="share owner Ed25519 private key (PEM)")
+    owner = parser.add_mutually_exclusive_group(required=True)
+    owner.add_argument(
+        "--owner-key",
+        help="share owner RNS identity file (this node mints its own grants)",
+    )
+    owner.add_argument(
+        "--owner-public-key",
+        help="share owner's 64-byte RNS public key as hex (with --cap tokens)",
+    )
+    parser.add_argument(
+        "--cap",
+        action="append",
+        default=[],
+        metavar="RELATION=TOKEN",
+        help="provisioned grant token (repeat: read=, write=, execute=)",
+    )
     parser.add_argument("--salt", required=True, help="namespace salt (hex)")
     parser.add_argument("--peer", help="peer transport destination hash (hex); enables one-hop sync")
     parser.add_argument("--rns-config", help="RNS config directory (default: standard location)")
@@ -320,6 +358,17 @@ def main(argv=None):
         bytes.fromhex(args.salt)
     except ValueError:
         parser.error("--salt must be hex")
+    if args.owner_public_key:
+        try:
+            owner_public_key = bytes.fromhex(args.owner_public_key)
+        except ValueError:
+            parser.error("--owner-public-key must be hex")
+        if len(owner_public_key) != 64:
+            parser.error("--owner-public-key must be a 64-byte RNS public key (128 hex chars)")
+    try:
+        parse_caps(args.cap)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     run_daemon(args)
 

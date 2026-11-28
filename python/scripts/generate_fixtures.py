@@ -7,7 +7,7 @@ Writes byte-identical test fixtures for the JavaScript port into
 * ``sync-delta.bin`` — a §6.2 delta stream (two files + a tombstone)
 * ``envelope-delta.rrcp`` — a §3 envelope with a deterministic Dacar cap
 
-Everything is deterministic: fixed digests, timestamps, Ed25519 seed, and
+Everything is deterministic: fixed digests, timestamps, RNS identity seed, and
 HLC clock, so re-running the generator reproduces the committed bytes
 byte-for-byte (guarded by ``tests/test_fixtures.py``).
 """
@@ -17,8 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import RNS
 
 from rrcp import Envelope, RELATION_WRITE, ShareAuthority
 from rrcp.sync.delta import DeltaWriter
@@ -42,10 +41,9 @@ class _FixedClock:
 
 
 def _owner():
-    key = Ed25519PrivateKey.from_private_bytes(bytes(range(200, 232)))
-    digest = hashes.Hash(hashes.SHA256())
-    digest.update(key.public_key().public_bytes_raw())
-    return key, digest.finalize()[:16]
+    identity = RNS.Identity(create_keys=False)
+    identity.load_private_key(bytes((200 + i) % 256 for i in range(64)))
+    return identity, identity.hash
 
 
 def _entry(path, sha256, mtime, size, ver):
@@ -120,8 +118,8 @@ def generate(base):
         handle.write(writer.getvalue())
 
     # §3 envelope with a deterministic Dacar cap token
-    owner_key, owner_hash = _owner()
-    authority = ShareAuthority("notes", owner_key, owner_hash, salt=SALT, clock=_FixedClock())
+    owner_identity, _owner_hash = _owner()
+    authority = ShareAuthority("notes", owner_identity, salt=SALT, clock=_FixedClock())
     envelope = Envelope(
         {
             "v": "1",

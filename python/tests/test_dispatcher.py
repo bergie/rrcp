@@ -14,6 +14,7 @@ from rrcp import (
     parse_args,
 )
 from rrcp.dispatcher import ArgumentError
+from tests.support import make_owner
 
 SALT = bytes(range(32))
 
@@ -27,17 +28,11 @@ class DispatcherTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.spool = Spool(os.path.join(self._tmp.name, "spool"))
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-        from cryptography.hazmat.primitives import hashes
-
-        self.owner_key = Ed25519PrivateKey.from_private_bytes(bytes(range(200, 232)))
-        digest = hashes.Hash(hashes.SHA256())
-        digest.update(self.owner_key.public_key().public_bytes_raw())
-        owner_hash = digest.finalize()[:16]
+        self.owner_identity, owner_hash = make_owner()
         self.peer = peer_hex()
-        self.authority = ShareAuthority("notes", self.owner_key, owner_hash, salt=SALT)
+        self.authority = ShareAuthority("notes", self.owner_identity, salt=SALT)
         self.policy = SharePolicy(
-            owner_hash, salt=SALT, owner_public_key=self.owner_key.public_key().public_bytes_raw()
+            owner_hash, salt=SALT, owner_public_key=self.owner_identity.sig_pub_bytes
         )
         self.handled = []
         self.handlers = {"sync-delta": lambda env, args, ctx=None: self.handled.append((env, args))}

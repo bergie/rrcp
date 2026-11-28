@@ -67,13 +67,7 @@ test("sync verbs map to relations; non-share commands are unscoped", () => {
 
 test("capability tokens round-trip through encode/decode", async () => {
   const { identity, hash } = await makeOwner();
-  const authority = new ShareAuthority(
-    "notes",
-    identity,
-    hash,
-    SALT,
-    new FixedClock(),
-  );
+  const authority = new ShareAuthority("notes", identity, SALT, new FixedClock());
   const cap = await authority.mint(RELATION_WRITE, peer(3));
   const operation = decodeCap(cap);
   assert.deepEqual(operation.tuple.grantee, peer(3));
@@ -84,13 +78,7 @@ test("write cap authorizes delta and manifest; read cap authorizes pull", async 
   const { identity, hash, publicKey } = await makeOwner();
   const sender = peer(3);
   const policy = new SharePolicy(hash, SALT, publicKey);
-  const authority = new ShareAuthority(
-    "notes",
-    identity,
-    hash,
-    SALT,
-    new FixedClock(),
-  );
+  const authority = new ShareAuthority("notes", identity, SALT, new FixedClock());
   await policy.authorize(
     "sync-delta",
     await authority.mint(RELATION_WRITE, sender),
@@ -115,13 +103,7 @@ test("missing, malformed, foreign-key, and wrong-relation caps rejected", async 
   const { identity, hash, publicKey } = await makeOwner();
   const sender = peer(3);
   const policy = new SharePolicy(hash, SALT, publicKey);
-  const authority = new ShareAuthority(
-    "notes",
-    identity,
-    hash,
-    SALT,
-    new FixedClock(),
-  );
+  const authority = new ShareAuthority("notes", identity, SALT, new FixedClock());
 
   await assert.rejects(
     () => policy.authorize("sync-delta", "", sender, "notes"),
@@ -137,7 +119,6 @@ test("missing, malformed, foreign-key, and wrong-relation caps rejected", async 
   const rogue = new ShareAuthority(
     "notes",
     await Identity.fromPrivateKey(ROGUE_SEED),
-    hash,
     SALT,
     new FixedClock(),
   );
@@ -172,13 +153,7 @@ test("revocation beats replayed grant; revoke token is not a job capability", as
   const { identity, hash, publicKey } = await makeOwner();
   const sender = peer(3);
   const policy = new SharePolicy(hash, SALT, publicKey);
-  const authority = new ShareAuthority(
-    "notes",
-    identity,
-    hash,
-    SALT,
-    new FixedClock(),
-  );
+  const authority = new ShareAuthority("notes", identity, SALT, new FixedClock());
   const grant = await authority.mint(RELATION_WRITE, sender);
   await policy.authorize("sync-delta", grant, sender, "notes");
   const revoke = await authority.revoke(RELATION_WRITE, sender);
@@ -198,13 +173,7 @@ test("rw scope means holding both relations separately", async () => {
   const { identity, hash, publicKey } = await makeOwner();
   const sender = peer(3);
   const policy = new SharePolicy(hash, SALT, publicKey);
-  const authority = new ShareAuthority(
-    "notes",
-    identity,
-    hash,
-    SALT,
-    new FixedClock(),
-  );
+  const authority = new ShareAuthority("notes", identity, SALT, new FixedClock());
   await policy.authorize(
     "sync-pull",
     await authority.mint(RELATION_READ, sender),
@@ -217,4 +186,15 @@ test("rw scope means holding both relations separately", async () => {
     sender,
     "notes",
   );
+});
+
+test("hex cap tokens decode (the dacar CLI grant form)", async () => {
+  const { identity } = await makeOwner();
+  const authority = new ShareAuthority("notes", identity, SALT, new FixedClock());
+  const base64urlCap = await authority.mint(RELATION_WRITE, peer(3));
+  const hexCap = Buffer.from(decodeCap(base64urlCap).toPayload()).toString("hex");
+  // hex caps decode exactly like base64url ones, whitespace tolerated
+  const operation = decodeCap(hexCap);
+  assert.deepEqual(operation.tuple.grantee, peer(3));
+  assert.deepEqual(decodeCap(` ${hexCap.toUpperCase()}\n`).tuple.grantee, peer(3));
 });

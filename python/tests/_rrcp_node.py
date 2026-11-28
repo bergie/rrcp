@@ -13,9 +13,8 @@ import sys
 import time
 
 import RNS
-from cryptography.hazmat.primitives import hashes, serialization
 
-from rrcp import Dispatcher, SharePolicy, Spool
+from rrcp import Dispatcher, SharePolicy, Spool, load_owner
 from rrcp.sync.engine import SyncEngine
 from rrcp.sync.index import SyncIndex
 from rrcp.transport import Transport
@@ -40,16 +39,11 @@ def main():
     identity = RNS.Identity.from_file(identity_file)
     spool = Spool(spool_root)
 
-    owner_key = serialization.load_pem_private_key(
-        open(owner_key_file, "rb").read(), password=None
-    )
-    digest = hashes.Hash(hashes.SHA256())
-    digest.update(owner_key.public_key().public_bytes_raw())
-    owner_hash = digest.finalize()[:16]
+    owner_identity, owner_hash = load_owner(owner_key_file)
     policy = SharePolicy(
         owner_hash,
         salt=bytes.fromhex(salt_hex),
-        owner_public_key=owner_key.public_key().public_bytes_raw(),
+        owner_public_key=owner_identity.sig_pub_bytes,
     )
 
     index = SyncIndex(share="notes", root=share_root, node="nodeb")

@@ -38,13 +38,7 @@ class Harness {
       new Uint8Array(64).map((_, i) => (200 + i) & 0xff),
     );
     h.peer = peerHex(3);
-    h.authority = new ShareAuthority(
-      "notes",
-      identity,
-      identity.identityHash,
-      SALT,
-      hlcClock(),
-    );
+    h.authority = new ShareAuthority("notes", identity, SALT, hlcClock());
     h.policy = new SharePolicy(
       identity.identityHash,
       SALT,
