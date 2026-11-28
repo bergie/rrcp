@@ -35,6 +35,7 @@
 
 ### Fixed
 
+- The JS transport now attributes `/rrcp/exec` requests to the link the request actually arrived on (provided by the request dispatcher) instead of the most recently opened link — with several concurrent links a job could previously be authorized against another peer's attested identity.
 - Delta `mtime` header values are validated as unsigned integers before parsing (both implementations). Previously a malformed value raised a bare `ValueError` mid-stream in Python, and in JavaScript became a `NaN` that flowed into the share index and corrupted the persisted `state/sync-<share>.ndb` (the daemon would then refuse to boot on the malformed index).
 
 ### Security

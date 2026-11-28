@@ -95,7 +95,8 @@ export class Transport {
       },
     );
     await transport.destination.registerRequestHandler(EXEC_PATH, {
-      responseGenerator: (_path, data) => transport._execRequest(data),
+      responseGenerator: (_path, data, _requestId, _remoteIdentity, _requestTime, link) =>
+        transport._execRequest(data, link),
     });
     await transport.announce();
     return transport;
@@ -227,13 +228,16 @@ export class Transport {
   }
 
   /**
-   * Handle a small control job pushed via link.request (§4.1).
+   * Handle a small control job pushed via link.request (§4.1). The link
+   * the REQUEST arrived on is passed through by the request dispatcher —
+   * the sender must be authorized against *that* link's attested
+   * identity, never another concurrent link's (a node with several peers
+   * would otherwise attribute a job to the wrong sender).
    *
-   * @private @param {Uint8Array} data
+   * @private @param {Uint8Array} data @param {any} link
    * @returns {Promise<Uint8Array>}
    */
-  async _execRequest(data) {
-    const link = this.links.at(-1);
+  async _execRequest(data, link) {
     const senderHash = this._senderHash(link);
     const envelope = await this._ingest(data);
     if (envelope === null) {
