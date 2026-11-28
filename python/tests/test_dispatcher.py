@@ -234,9 +234,32 @@ class DispatcherTests(unittest.TestCase):
 
     def test_bearer_recorded(self):
         self.receive(self.make_envelope())
-        self.dispatcher.process_rx(bearer="tcp")
+        self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer), bearer="tcp")
         with open(os.path.join(self.spool.root, "state", "xferlog")) as handle:
             self.assertIn(" tcp ", handle.read())
+
+    def test_concurrent_process_rx_runs_are_serialized(self):
+        # RNS callbacks run on their own threads; two simultaneous
+        # process_rx calls (e.g. exec request + resource conclusion) must
+        # not race over the same rx/ files — with the lock, exactly one
+        # run sees the pending job and the other sees an empty rx/
+        import threading
+
+        self.receive(self.make_envelope())
+        results = []
+
+        def run():
+            results.append(
+                self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
+            )
+
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(sum(len(receipts) for receipts in results), 1)
+        self.assertEqual(len(self.handled), 1)
 
 
 class ParseArgsTests(unittest.TestCase):

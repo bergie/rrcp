@@ -9,6 +9,7 @@ run, and share-scoped commands are rejected without a valid capability.
 
 import hashlib
 import os
+import threading
 import time
 
 from .auth import AuthorizationError, authorization_target
@@ -101,6 +102,10 @@ class Dispatcher:
         self.policy = policy
         self.handlers = dict(handlers)
         self._now = now
+        # process_rx runs from both the daemon loop and RNS callback
+        # threads; concurrent runs would race over the same rx/ files
+        # (double handler execution, duplicate reply jobs, removal races)
+        self._rx_lock = threading.Lock()
 
     def _time(self):
         if self._now is None:
@@ -124,14 +129,19 @@ class Dispatcher:
         """
         receipts = []
         directory = os.path.join(self.spool.root, "rx")
-        for name in sorted(os.listdir(directory)):
-            if not name.endswith(".rrcp"):
-                continue
-            receipts.append(
-                self._process_path(
-                    os.path.join(directory, name), bearer, now, sender_hash, sender_destination_hash
+        with self._rx_lock:
+            for name in sorted(os.listdir(directory)):
+                if not name.endswith(".rrcp"):
+                    continue
+                receipts.append(
+                    self._process_path(
+                        os.path.join(directory, name),
+                        bearer,
+                        now,
+                        sender_hash,
+                        sender_destination_hash,
+                    )
                 )
-            )
         return receipts
 
     def _process_path(self, path, bearer, now, sender_hash=None, sender_destination_hash=None):
