@@ -102,6 +102,13 @@ class EnvelopeValidationTests(unittest.TestCase):
         with self.assertRaises(EnvelopeError):
             parse(Envelope(make_fields(ttl="-1")).serialize())
 
+    def test_created_bounded_to_filename_range(self):
+        # §2.1 spool filenames carry the timestamp as 8 hex chars; the
+        # header itself is decimal, so the bound is 4294967295
+        with self.assertRaises(EnvelopeError):
+            parse(Envelope(make_fields(created=str(0x100000000))).serialize())
+        parse(Envelope(make_fields(created=str(0xFFFFFFFF))).serialize())
+
     def test_unknown_flag_rejected(self):
         with self.assertRaises(EnvelopeError):
             parse(Envelope(make_fields(flags="custody,bogus")).serialize())

@@ -207,6 +207,9 @@ def parse(data):
     for key in ("created", "ttl"):
         if not _UINT_RE.match(fields[key]):
             raise EnvelopeError(f"malformed {key}: {fields[key]!r}")
+    if int(fields["created"]) > 0xFFFFFFFF:
+        # §2.1 spool filenames carry the timestamp as 8 hex chars
+        raise EnvelopeError(f"created exceeds the 8-hex-char range: {fields['created']!r}")
     for flag in (flag for flag in fields.get("flags", "").split(",") if flag):
         if flag not in KNOWN_FLAGS:
             raise EnvelopeError(f"unknown flag: {flag!r}")

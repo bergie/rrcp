@@ -281,6 +281,12 @@ export function parse(data) {
       );
     }
   }
+  if (Number(fields.created) > 0xffffffff) {
+    // §2.1 spool filenames carry the timestamp as 8 hex chars
+    throw new EnvelopeError(
+      `created exceeds the 8-hex-char range: ${JSON.stringify(fields.created)}`,
+    );
+  }
   for (const flag of (fields.flags || "").split(",").filter((f) => f)) {
     if (!KNOWN_FLAGS.has(flag)) {
       throw new EnvelopeError(`unknown flag: ${JSON.stringify(flag)}`);

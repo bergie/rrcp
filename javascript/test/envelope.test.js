@@ -262,3 +262,13 @@ test("malformed cmd rejected", () => {
   }
   parse(new Envelope(makeFields({ cmd: "rrcp-ccs" })).serialize());
 });
+
+test("created bounded to the 8-hex filename range", () => {
+  // §2.1 spool filenames carry the timestamp as 8 hex chars; the header
+  // itself is decimal, so the bound is 4294967295
+  assert.throws(
+    () => parse(new Envelope(makeFields({ created: String(0x100000000) })).serialize()),
+    EnvelopeError,
+  );
+  parse(new Envelope(makeFields({ created: String(0xffffffff) })).serialize());
+});
