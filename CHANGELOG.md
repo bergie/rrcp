@@ -39,6 +39,8 @@
 
 ### Security
 
+- Authorization no longer falls back to the envelope's self-declared `src` field over link-based bearers (both implementations). Caps are bearer tokens carried in the plaintext-inspectable envelope header, so anyone who captures one could previously replay it while claiming `src=<grantee>` — the dispatcher then authorized against the claimed identity when the convergence layer provided no attested sender. Unattested link deliveries are now rejected as `unauthenticated-sender`; only self-attested physical-media bearers (sneakernet, LXMF paper, §4.3) still fall back to `src`.
+
 - §8 symlink containment (both implementations): share scanners never version symlinked files (previously a symlink's target would be read and exfiltrated into outbound manifests), and delta application verifies that every write/delete target's parent chain resolves inside the share root before touching the filesystem — a symlinked directory component no longer lets an inbound delta write or delete anywhere on the host. The JS filesystem adapter contract gains optional `lstat` and `realpath` methods (Node adapter implements both; browser storages without symlinks omit them).
 - §6.2 reply jobs are addressed to the triggering job's sender (envelope `src`) instead of a daemon-captured `--peer`, so a node that only receives inbound links can still answer manifests and pulls; discovered in live two-node `rrcpd` runs where reply enqueueing crashed or failed with no `--peer` configured.
 - `rrcpd` persists the §6.1 share index to `state/sync-<share>.ndb` and reloads it on boot, so restarts no longer re-version existing on-disk files as fresh local edits.

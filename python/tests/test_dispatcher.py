@@ -1,3 +1,4 @@
+import hashlib
 import os
 import tempfile
 import unittest
@@ -65,7 +66,7 @@ class DispatcherTests(unittest.TestCase):
 
     def test_delivered_runs_handler_and_commits(self):
         envelope = self.receive(self.make_envelope())
-        receipts = self.dispatcher.process_rx()
+        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].status, "delivered")
         self.assertEqual(len(self.handled), 1)
         self.assertEqual(self.handled[0][1], {"share": "notes"})
@@ -79,9 +80,9 @@ class DispatcherTests(unittest.TestCase):
         # replay: the full-envelope marker matches and the job is dropped
         wire = self.make_envelope().serialize()
         self.spool.receive(wire)
-        self.dispatcher.process_rx()
+        self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.spool.receive(wire)
-        receipts = self.dispatcher.process_rx()
+        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].status, "duplicate")
         self.assertEqual(len(self.handled), 1)
         self.assertEqual(self.spool.jobs("rx"), [])
@@ -92,9 +93,9 @@ class DispatcherTests(unittest.TestCase):
         # what keeps periodic sync-manifests re-evaluating
         cap = self.authority.mint(RELATION_WRITE, bytes.fromhex(self.peer))
         self.receive(self.make_envelope(cap=cap))
-        self.dispatcher.process_rx()
+        self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.receive(self.make_envelope(id="019a4f13", cap=cap))
-        receipts = self.dispatcher.process_rx()
+        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].status, "delivered")
         self.assertEqual(len(self.handled), 2)
 
@@ -102,7 +103,7 @@ class DispatcherTests(unittest.TestCase):
         envelope = self.receive(
             self.make_envelope(created="1795000000", ttl="10", flags="report-del")
         )
-        receipts = self.dispatcher.process_rx()
+        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].status, "expired")
         self.assertTrue(receipts[0].report_deletion)
         self.assertEqual(self.handled, [])
@@ -113,7 +114,7 @@ class DispatcherTests(unittest.TestCase):
         # requires cap), but a lenient sneakernet drop can: it parses, the
         # token does not
         envelope = self.receive(self.make_envelope(cap="aGVsbG8="))
-        receipts = self.dispatcher.process_rx()
+        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].status, "rejected")
         self.assertEqual(receipts[0].reason, "cap-denied")
         self.assertEqual(self.handled, [])
@@ -122,7 +123,7 @@ class DispatcherTests(unittest.TestCase):
         # junk dropped straight into rx/ (sneakernet §4.3) is consumed
         with open(os.path.join(self.spool.root, "rx", "garbage-00000000.rrcp"), "wb") as handle:
             handle.write(b"not an envelope at all\n\n")
-        receipts = self.dispatcher.process_rx()
+        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].status, "rejected")
         self.assertEqual(receipts[0].reason, "malformed-envelope")
         self.assertEqual(os.listdir(os.path.join(self.spool.root, "rx")), [])
@@ -135,30 +136,55 @@ class DispatcherTests(unittest.TestCase):
         envelope = self.receive(
             self.make_envelope(cap=self.authority.mint(RELATION_WRITE, bytes.fromhex(stranger)))
         )
-        receipts = self.dispatcher.process_rx()
+        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].reason, "cap-denied")
+
+    def test_unattested_link_sender_rejected(self):
+        # over a link-based bearer the sender must be attested by the
+        # convergence layer; a job whose src merely claims an authorized
+        # identity must never authorize (caps are bearer tokens)
+        envelope = self.receive(self.make_envelope())
+        receipts = self.dispatcher.process_rx(bearer="tcp")
+        self.assertEqual(receipts[0].status, "rejected")
+        self.assertEqual(receipts[0].reason, "unauthenticated-sender")
+        self.assertEqual(self.handled, [])
+        # failed jobs are not committed: retry after proper attestation works
+        self.assertFalse(
+            self.spool.has_seen(hashlib.sha256(envelope.serialize()).hexdigest())
+        )
+
+    def test_sneakernet_falls_back_to_src(self):
+        # physical-media bearers vouch for delivery integrity, so the
+        # envelope's src is an acceptable authorization identity there
+        envelope = self.receive(self.make_envelope())
+        receipts = self.dispatcher.process_rx(bearer="sneakernet")
+        self.assertEqual(receipts[0].status, "delivered")
+        self.assertEqual(len(self.handled), 1)
+        self.assertTrue(
+            self.spool.has_seen(hashlib.sha256(envelope.serialize()).hexdigest())
+        )
 
     def test_read_relation_not_valid_for_write_command(self):
         envelope = self.receive(
             self.make_envelope(cap=self.authority.mint("read", bytes.fromhex(self.peer)))
         )
-        receipts = self.dispatcher.process_rx()
+        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].reason, "cap-denied")
 
     def test_unknown_command_rejected(self):
         envelope = self.receive(self.make_envelope(cmd="rm -rf", args=""))
-        receipts = self.dispatcher.process_rx()
+        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].status, "rejected")
         self.assertEqual(receipts[0].reason, "unknown-cmd")
 
     def test_share_scoped_command_without_share_rejected(self):
         envelope = self.receive(self.make_envelope(args=""))
-        receipts = self.dispatcher.process_rx()
+        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].reason, "malformed-args")
 
     def test_malformed_args_rejected(self):
         envelope = self.receive(self.make_envelope(args="share=notes broken"))
-        receipts = self.dispatcher.process_rx()
+        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].reason, "malformed-args")
 
     def test_handler_error_contained(self):
@@ -167,7 +193,7 @@ class DispatcherTests(unittest.TestCase):
 
         self.dispatcher.handlers["sync-delta"] = boom
         self.receive(self.make_envelope())
-        receipts = self.dispatcher.process_rx()
+        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].reason, "handler-error")
         # failed jobs are not committed as seen: retry is possible
         self.assertEqual(self.spool.jobs("rx"), [])
@@ -179,13 +205,13 @@ class DispatcherTests(unittest.TestCase):
         # envelope must carry a syntactically present cap (§3.1 requires it)
         # but non-share commands never decode or evaluate it
         envelope = self.receive(self.make_envelope(cmd="rrcp-ccs", args="", cap="aGVsbG8="))
-        receipts = self.dispatcher.process_rx()
+        receipts = self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         self.assertEqual(receipts[0].status, "delivered")
         self.assertEqual(len(calls), 1)
 
     def test_xferlog_accounting_line(self):
         self.receive(self.make_envelope())
-        self.dispatcher.process_rx()
+        self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         with open(os.path.join(self.spool.root, "state", "xferlog")) as handle:
             lines = handle.read().strip().split("\n")
         self.assertEqual(len(lines), 1)
@@ -202,7 +228,7 @@ class DispatcherTests(unittest.TestCase):
 
     def test_rejected_jobs_log_reason_in_status(self):
         self.receive(self.make_envelope(cap="aGVsbG8="))
-        self.dispatcher.process_rx()
+        self.dispatcher.process_rx(sender_hash=bytes.fromhex(self.peer))
         with open(os.path.join(self.spool.root, "state", "xferlog")) as handle:
             self.assertTrue(handle.read().strip().endswith("rejected:cap-denied"))
 

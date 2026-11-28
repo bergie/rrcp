@@ -19,6 +19,16 @@ export class ArgumentError extends Error {}
 export class UnknownCommandError extends Error {}
 
 /**
+ * Bearers whose carrier itself vouches for delivery integrity, so a
+ * job's self-declared `src` field is acceptable as the authorization
+ * identity: physical-media sneakernet and LXMF paper ingest (§4.3).
+ * Over any link-based bearer the sender must instead be attested by the
+ * convergence layer (link identity, §4.1) — caps are bearer tokens, so
+ * an unattested `src` claim must never authorize a job.
+ */
+export const SELF_ATTESTED_BEARERS = new Set(["sneakernet", "paper"]);
+
+/**
  * @param {string} value
  * @returns {Record<string, string>}
  */
@@ -118,9 +128,12 @@ export class Dispatcher {
    * `rx/` may contain files that do not parse (sneakernet ingest, §4.3);
    * those are removed and reported as `rejected:malformed-envelope`.
    * `senderHash` is the link-attested RNS Identity hash of the sender
-   * (§4.1 CLAs); sneakernet ingest falls back to the envelope `src`.
+   * (§4.1 CLAs). Over link-based bearers it is mandatory: without it
+   * authorization fails with `unauthenticated-sender` rather than falling
+   * back to the attacker-chosen `src` field. Only self-attested
+   * physical-media bearers (sneakernet, paper) fall back to `src`.
    *
-   * @param {{ bearer?: string, now?: number, senderHash?: Uint8Array|null }} [options]
+   * @param {{ bearer?: string, now?: number, senderHash?: Uint8Array|null, senderDestinationHash?: Uint8Array|null }} [options]
    * @returns {Promise<Receipt[]>}
    */
   async processRx({
@@ -186,6 +199,7 @@ export class Dispatcher {
       envelope,
       path,
       resolvedNow,
+      bearer,
       senderHash,
       senderDestinationHash,
     );
@@ -210,10 +224,11 @@ export class Dispatcher {
    * @param {any} envelope
    * @param {string} path
    * @param {number} now
+   * @param {string} bearer
    * @param {Uint8Array|null} senderHash
    * @returns {Promise<{ status: string, reason?: string }>}
    */
-  async _run(envelope, _path, now, senderHash, senderDestinationHash) {
+  async _run(envelope, _path, now, bearer, senderHash, senderDestinationHash) {
     // Replay marker: digest over the FULL serialized envelope, not just
     // the payload. A retransmitted job has byte-identical serialization
     // and is deduplicated; a new job that merely carries an identical
@@ -252,7 +267,9 @@ export class Dispatcher {
     // 3. Dacar authorization (§5): every user command requires a valid
     // cap token — sync verbs for the exact relation they need on the
     // share, other commands an execute grant on rrcp:cmd:<cmd> —
-    // granted to the authenticated sender.
+    // granted to the authenticated sender (link identity when the CLA
+    // provides one; the envelope src only on self-attested
+    // physical-media bearers).
     /** @type {[string, string]|null} */
     let target;
     try {
@@ -264,6 +281,9 @@ export class Dispatcher {
       const [objectId, relation] = target;
       let grantee = senderHash;
       if (grantee === null || grantee === undefined) {
+        if (!SELF_ATTESTED_BEARERS.has(bearer)) {
+          return { status: "rejected", reason: "unauthenticated-sender" };
+        }
         try {
           grantee = hexToBytes(envelope.fields.src);
         } catch {

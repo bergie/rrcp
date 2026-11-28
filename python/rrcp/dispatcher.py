@@ -40,6 +40,15 @@ class UnknownCommandError(KeyError):
     """No allowlisted handler exists for the command."""
 
 
+#: Bearers whose carrier itself vouches for delivery integrity, so a
+#: job's self-declared ``src`` field is acceptable as the authorization
+#: identity: physical-media sneakernet and LXMF paper ingest (§4.3).
+#: Over any link-based bearer the sender must instead be attested by the
+#: convergence layer (link identity, §4.1) — caps are bearer tokens, so
+#: an unattested ``src`` claim must never authorize a job.
+SELF_ATTESTED_BEARERS = frozenset(("sneakernet", "paper"))
+
+
 def parse_args(value):
     """Parse ``share=notes base_seq=41`` into a dict."""
     args = {}
@@ -107,8 +116,11 @@ class Dispatcher:
         can arrive via sneakernet or a lenient carrier, §4.3); those are
         removed and reported as ``rejected:malformed-envelope``.
         ``sender_hash`` is the link-attested RNS Identity hash of the
-        sender (§4.1 CLAs); sneakernet ingest falls back to the envelope's
-        ``src`` field.
+        sender (§4.1 CLAs). Over link-based bearers it is mandatory:
+        without it authorization fails with ``unauthenticated-sender``
+        rather than falling back to the attacker-chosen ``src`` field.
+        Only self-attested physical-media bearers (sneakernet, paper)
+        fall back to ``src``.
         """
         receipts = []
         directory = os.path.join(self.spool.root, "rx")
@@ -137,14 +149,16 @@ class Dispatcher:
             return Receipt(
                 envelope, "rejected", reason="malformed-envelope", size=size, duration_ms=duration_ms
             )
-        status, reason = self._run(envelope, path, now, sender_hash, sender_destination_hash)
+        status, reason = self._run(
+            envelope, path, now, bearer, sender_hash, sender_destination_hash
+        )
         duration_ms = int((time.monotonic() - started) * 1000)
         # every terminal state consumes the job from rx/
         os.remove(path)
         self._log(now, envelope, size, duration_ms, bearer, status, reason)
         return Receipt(envelope, status, reason=reason, size=size, duration_ms=duration_ms)
 
-    def _run(self, envelope, path, now, sender_hash=None, sender_destination_hash=None):
+    def _run(self, envelope, path, now, bearer, sender_hash=None, sender_destination_hash=None):
         """The pipeline proper; returns ``(status, reason)``."""
         # Replay marker: digest over the FULL serialized envelope, not just
         # the payload. A retransmitted job has byte-identical serialization
@@ -178,7 +192,8 @@ class Dispatcher:
         # cap token — sync verbs for the exact relation they need on the
         # share, other commands an execute grant on rrcp:cmd:<cmd> —
         # granted to the authenticated sender (link identity when the CLA
-        # provides one, else the envelope src).
+        # provides one; the envelope src only on self-attested
+        # physical-media bearers).
         try:
             target = authorization_target(cmd, args)
         except ValueError:
@@ -186,6 +201,8 @@ class Dispatcher:
         if target is not None:
             object_id, relation = target
             if sender_hash is None:
+                if bearer not in SELF_ATTESTED_BEARERS:
+                    return "rejected", "unauthenticated-sender"
                 try:
                     sender_hash = bytes.fromhex(envelope.fields["src"])
                 except ValueError:
