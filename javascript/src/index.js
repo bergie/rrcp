@@ -4,33 +4,44 @@
 // Reference implementation of SPEC.md; the Python package is canonical and
 // this port must stay interoperable with it.
 
-export { STANDARD_GRADES, isValidGrade, gradeKey, isEligible } from './grades.js'
 export {
-  PROTOCOL_VERSION,
-  FIELD_ORDER,
-  REQUIRED_FIELDS,
-  KNOWN_FLAGS,
-  Envelope,
-  EnvelopeError,
-  parse,
-} from './envelope.js'
-export { Spool, SpoolError } from './spool.js'
-export { sha256Hex } from './sha256.js'
-export { nodeFs } from './fs/node.js'
-export {
-  SYNC_OBJECT_PREFIX,
-  CMD_OBJECT_PREFIX,
-  INFRASTRUCTURE_COMMANDS,
-  RELATION_READ,
-  RELATION_WRITE,
-  RELATION_EXECUTE,
   AuthorizationError,
-  ShareAuthority,
-  SharePolicy,
   authorizationTarget,
+  CMD_OBJECT_PREFIX,
   decodeCap,
   encodeCap,
+  INFRASTRUCTURE_COMMANDS,
+  RELATION_EXECUTE,
+  RELATION_READ,
+  RELATION_WRITE,
   requiredRelation,
+  ShareAuthority,
+  SharePolicy,
+  SYNC_OBJECT_PREFIX,
   shareObject,
-} from './auth.js'
-export { Dispatcher, Receipt, ArgumentError, UnknownCommandError, parseArgs } from './dispatcher.js'
+} from "./auth.js";
+export {
+  ArgumentError,
+  Dispatcher,
+  parseArgs,
+  Receipt,
+  UnknownCommandError,
+} from "./dispatcher.js";
+export {
+  Envelope,
+  EnvelopeError,
+  FIELD_ORDER,
+  KNOWN_FLAGS,
+  PROTOCOL_VERSION,
+  parse,
+  REQUIRED_FIELDS,
+} from "./envelope.js";
+export { nodeFs } from "./fs/node.js";
+export {
+  gradeKey,
+  isEligible,
+  isValidGrade,
+  STANDARD_GRADES,
+} from "./grades.js";
+export { sha256Hex } from "./sha256.js";
+export { Spool, SpoolError } from "./spool.js";

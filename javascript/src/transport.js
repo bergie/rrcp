@@ -12,22 +12,22 @@
 // Byte-offset resume (§4.1 reactive fragmentation) is deferred: reticulum-js
 // Resources retransmit failed parts internally, mirroring the Python side.
 
-import { Destination, DestType, Link, Resource } from '@reticulum/core'
-import { TransportCore } from '@reticulum/core/src/transport/transport.js'
-import { isEligible } from './grades.js'
-import { EnvelopeError } from './envelope.js'
+import { Destination, DestType, Link, Resource } from "@reticulum/core";
+import { TransportCore } from "@reticulum/core/src/transport/transport.js";
+import { EnvelopeError } from "./envelope.js";
+import { isEligible } from "./grades.js";
 
-const DECODER = new TextDecoder()
-const ENCODER = new TextEncoder()
+const DECODER = new TextDecoder();
+const ENCODER = new TextEncoder();
 
 /** Path registered for small control jobs (§4.1). */
-export const EXEC_PATH = '/rrcp/exec'
+export const EXEC_PATH = "/rrcp/exec";
 
 /** Jobs up to this size go over link.request() (§4.1). */
-export const SMALL_JOB_BYTES = 380
+export const SMALL_JOB_BYTES = 380;
 
 function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -52,66 +52,84 @@ export class Transport {
     identity,
     spool,
     dispatcher = null,
-    maxGrade = 'z',
+    maxGrade = "z",
     maxBytes = null,
-    appName = 'rrcp',
-    aspect = 'transport',
+    appName = "rrcp",
+    aspect = "transport",
     now,
     rns,
     stamps = false,
   }) {
-    const transport = new Transport(identity, spool, dispatcher, maxGrade, maxBytes, now)
-    transport._name = [appName, aspect].join('.')
-    transport.rns = rns
+    const transport = new Transport(
+      identity,
+      spool,
+      dispatcher,
+      maxGrade,
+      maxBytes,
+      now,
+    );
+    transport._name = [appName, aspect].join(".");
+    transport.rns = rns;
     // RNS 1.6.0 announce stamps are proof-of-work mined at announce time
     // (slow under WebCrypto) and unsupported by rns < 1.6 peers; keep them
     // off unless the whole fleet has standardized on 1.6+.
-    TransportCore.STAMP_DESTINATIONS = Boolean(stamps)
-    transport.destination = await Destination.IN(transport._name, DestType.SINGLE, identity, rns)
-    rns.transport.bindLocalDestination(transport.destination)
-    rns.registerDestination(transport.destination)
-    transport.destination.addEventListener('link_request', async (/** @type {any} */ event) => {
-      try {
-        const link = await transport.destination.acceptLink(event.detail.packet)
-        transport._setupLink(link)
-      } catch {
-        // a failed handshake tears itself down; never fatal to the server
-      }
-    })
+    TransportCore.STAMP_DESTINATIONS = Boolean(stamps);
+    transport.destination = await Destination.IN(
+      transport._name,
+      DestType.SINGLE,
+      identity,
+      rns,
+    );
+    rns.transport.bindLocalDestination(transport.destination);
+    rns.registerDestination(transport.destination);
+    transport.destination.addEventListener(
+      "link_request",
+      async (/** @type {any} */ event) => {
+        try {
+          const link = await transport.destination.acceptLink(
+            event.detail.packet,
+          );
+          transport._setupLink(link);
+        } catch {
+          // a failed handshake tears itself down; never fatal to the server
+        }
+      },
+    );
     await transport.destination.registerRequestHandler(EXEC_PATH, {
       responseGenerator: (_path, data) => transport._execRequest(data),
-    })
-    await transport.announce()
-    return transport
+    });
+    await transport.announce();
+    return transport;
   }
 
   /** @private */
   constructor(identity, spool, dispatcher, maxGrade, maxBytes, now) {
-    this.identity = identity
-    this.spool = spool
-    this.dispatcher = dispatcher
-    this.maxGrade = maxGrade
-    this.maxBytes = maxBytes
-    this._now = now
-    this.links = []
-    this.events = [] // [kind, detail] tuples for tests and status
+    this.identity = identity;
+    this.spool = spool;
+    this.dispatcher = dispatcher;
+    this.maxGrade = maxGrade;
+    this.maxBytes = maxBytes;
+    this._now = now;
+    this.links = [];
+    this.events = []; // [kind, detail] tuples for tests and status
   }
 
   /** @returns {Uint8Array} The 16-byte destination hash. */
   get destinationHash() {
-    return this.destination.destinationHash
+    return this.destination.destinationHash;
   }
 
   /** (Re)announce so peers can resolve a path. @returns {Promise<void>} */
   async announce() {
-    await this.destination.announce()
+    await this.destination.announce();
   }
 
   /** @returns {number} */
   _time() {
-    if (this._now === null || this._now === undefined) return Math.trunc(Date.now() / 1000)
-    if (typeof this._now === 'function') return Math.trunc(this._now())
-    return Math.trunc(this._now)
+    if (this._now === null || this._now === undefined)
+      return Math.trunc(Date.now() / 1000);
+    if (typeof this._now === "function") return Math.trunc(this._now());
+    return Math.trunc(this._now);
   }
 
   /**
@@ -124,48 +142,64 @@ export class Transport {
    * @returns {Promise<any>} the active link
    */
   async connect(peerIdentityHash, { timeoutMs = 30000 } = {}) {
-    const remoteIdentity = await this.rns.transport.recallIdentity(peerIdentityHash, true)
+    const remoteIdentity = await this.rns.transport.recallIdentity(
+      peerIdentityHash,
+      true,
+    );
     if (!remoteIdentity) {
-      throw new Error('no announced identity known for ' + bytesToHex(peerIdentityHash))
+      throw new Error(
+        `no announced identity known for ${bytesToHex(peerIdentityHash)}`,
+      );
     }
-    const destination = await Destination.OUT(this._name, DestType.SINGLE, remoteIdentity, this.rns)
-    const hash = destination.destinationHash
+    const destination = await Destination.OUT(
+      this._name,
+      DestType.SINGLE,
+      remoteIdentity,
+      this.rns,
+    );
+    const hash = destination.destinationHash;
     if (!this.rns.transport.hasPath?.(hash)) {
-      await this.rns.transport.requestPath?.(hash).catch(() => {})
-      const deadline = Date.now() + timeoutMs
+      await this.rns.transport.requestPath?.(hash).catch(() => {});
+      const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline && !this.rns.transport.hasPath?.(hash)) {
-        await sleep(200)
+        await sleep(200);
       }
     }
-    const link = await Link.initiate(destination, destination.interfaceLayer.transport)
-    await link.whenActive(timeoutMs)
-    await link.identify(this.identity)
-    this._setupLink(link)
-    return link
+    const link = await Link.initiate(
+      destination,
+      destination.interfaceLayer.transport,
+    );
+    await link.whenActive(timeoutMs);
+    await link.identify(this.identity);
+    this._setupLink(link);
+    return link;
   }
 
   /**
    * @private @param {any} link
    */
   _setupLink(link) {
-    this.links.push(link)
-    this.events.push(['link-established', link.remoteIdentity?.identityHash ?? null])
-    link.addEventListener('resource', async (/** @type {any} */ event) => {
-      const { resource } = event.detail
+    this.links.push(link);
+    this.events.push([
+      "link-established",
+      link.remoteIdentity?.identityHash ?? null,
+    ]);
+    link.addEventListener("resource", async (/** @type {any} */ event) => {
+      const { resource } = event.detail;
       try {
-        await resource.whenComplete()
-        await this._ingestResource(resource, link)
+        await resource.whenComplete();
+        await this._ingestResource(resource, link);
       } catch {
-        this.events.push(['resource-failed', null])
+        this.events.push(["resource-failed", null]);
       }
-    })
+    });
     // opportunistic drain over this link, in both directions (§4.1)
-    this.drain(link).catch(() => {})
+    this.drain(link).catch(() => {});
   }
 
   /** @private @param {any} link @returns {Uint8Array|null} */
   _senderHash(link) {
-    return link?.remoteIdentity?.identityHash ?? null
+    return link?.remoteIdentity?.identityHash ?? null;
   }
 
   /**
@@ -174,13 +208,13 @@ export class Transport {
    */
   async _ingest(data) {
     try {
-      const envelope = await this.spool.receive(data)
-      this.events.push(['received', envelope.id])
-      return envelope
+      const envelope = await this.spool.receive(data);
+      this.events.push(["received", envelope.id]);
+      return envelope;
     } catch (error) {
-      if (!(error instanceof EnvelopeError)) throw error
-      this.events.push(['malformed', String(error)])
-      return null
+      if (!(error instanceof EnvelopeError)) throw error;
+      this.events.push(["malformed", String(error)]);
+      return null;
     }
   }
 
@@ -189,8 +223,8 @@ export class Transport {
    * @returns {Promise<import('./dispatcher.js').Receipt[]>}
    */
   _dispatch(senderHash, senderDestinationHash) {
-    if (!this.dispatcher) return Promise.resolve([])
-    return this.dispatcher.processRx({ senderHash, senderDestinationHash })
+    if (!this.dispatcher) return Promise.resolve([]);
+    return this.dispatcher.processRx({ senderHash, senderDestinationHash });
   }
 
   /**
@@ -200,28 +234,32 @@ export class Transport {
    * @returns {Promise<Uint8Array>}
    */
   async _execRequest(data) {
-    const link = this.links.at(-1)
-    const senderHash = this._senderHash(link)
-    const envelope = await this._ingest(data)
+    const link = this.links.at(-1);
+    const senderHash = this._senderHash(link);
+    const envelope = await this._ingest(data);
     if (envelope === null) {
-      return ENCODER.encode('rejected:malformed')
+      return ENCODER.encode("rejected:malformed");
     }
-    const receipts = await this._dispatch(senderHash, await _remoteDestinationHash(link))
-    if (receipts.length && receipts[0].status === 'delivered') {
-      return ENCODER.encode(`accepted:${envelope.id}`)
+    const receipts = await this._dispatch(
+      senderHash,
+      await _remoteDestinationHash(link),
+    );
+    if (receipts.length && receipts[0].status === "delivered") {
+      return ENCODER.encode(`accepted:${envelope.id}`);
     }
-    const reason = receipts.length && receipts[0].reason ? receipts[0].reason : 'pending'
-    return ENCODER.encode(`rejected:${reason}:${envelope.id}`)
+    const reason =
+      receipts.length && receipts[0].reason ? receipts[0].reason : "pending";
+    return ENCODER.encode(`rejected:${reason}:${envelope.id}`);
   }
 
   /**
    * @private @param {any} resource @param {any} link
    */
   async _ingestResource(resource, link) {
-    const senderHash = this._senderHash(link)
-    const envelope = await this._ingest(resource.data)
+    const senderHash = this._senderHash(link);
+    const envelope = await this._ingest(resource.data);
     if (envelope !== null) {
-      await this._dispatch(senderHash, await _remoteDestinationHash(link))
+      await this._dispatch(senderHash, await _remoteDestinationHash(link));
     }
   }
 
@@ -234,29 +272,30 @@ export class Transport {
    * @returns {Promise<string[]>}
    */
   async drain(link, { timeoutMs = 30000 } = {}) {
-    await this.spool.purgeExpired(this._time())
-    const remoteHash = await _remoteDestinationHash(link)
+    await this.spool.purgeExpired(this._time());
+    const remoteHash = await _remoteDestinationHash(link);
     /** @type {string[]} */
-    const sent = []
-    for (const { envelope, path } of await this.spool.jobs('tx')) {
+    const sent = [];
+    for (const { envelope, path } of await this.spool.jobs("tx")) {
       // destination-aware routing: a node with several links (sync peer +
       // gateway) offers each job only to the link it is addressed to
-      if (remoteHash && envelope.fields.dst !== bytesToHex(remoteHash)) continue
-      if (!isEligible(envelope.grade, this.maxGrade)) continue
-      const data = await this.spool.fs.readFile(path)
-      if (this.maxBytes !== null && data.length > this.maxBytes) continue
-      let delivered = false
+      if (remoteHash && envelope.fields.dst !== bytesToHex(remoteHash))
+        continue;
+      if (!isEligible(envelope.grade, this.maxGrade)) continue;
+      const data = await this.spool.fs.readFile(path);
+      if (this.maxBytes !== null && data.length > this.maxBytes) continue;
+      let delivered = false;
       if (data.length <= SMALL_JOB_BYTES) {
-        delivered = await this._requestExec(link, data, timeoutMs)
+        delivered = await this._requestExec(link, data, timeoutMs);
       } else {
-        delivered = await this._sendResource(link, data)
+        delivered = await this._sendResource(link, data);
       }
-      if (!delivered) continue
-      await this.spool.fs.unlink(path)
-      sent.push(envelope.id)
-      this.events.push(['sent', envelope.id])
+      if (!delivered) continue;
+      await this.spool.fs.unlink(path);
+      sent.push(envelope.id);
+      this.events.push(["sent", envelope.id]);
     }
-    return sent
+    return sent;
   }
 
   /**
@@ -265,11 +304,16 @@ export class Transport {
    */
   async _requestExec(link, data, timeoutMs) {
     try {
-      const response = await link.request(EXEC_PATH, data, { timeout: timeoutMs })
-      const text = response instanceof Uint8Array ? DECODER.decode(response) : String(response ?? '')
-      return text.startsWith('accepted:')
+      const response = await link.request(EXEC_PATH, data, {
+        timeout: timeoutMs,
+      });
+      const text =
+        response instanceof Uint8Array
+          ? DECODER.decode(response)
+          : String(response ?? "");
+      return text.startsWith("accepted:");
     } catch {
-      return false // inactive link / send failure / timeout
+      return false; // inactive link / send failure / timeout
     }
   }
 
@@ -279,12 +323,12 @@ export class Transport {
    */
   async _sendResource(link, data) {
     try {
-      const resource = new Resource({ link, data })
-      await resource.advertise()
-      await resource.whenComplete()
-      return true
+      const resource = new Resource({ link, data });
+      await resource.advertise();
+      await resource.whenComplete();
+      return true;
     } catch {
-      return false
+      return false;
     }
   }
 }
@@ -294,9 +338,9 @@ export class Transport {
  * @returns {string}
  */
 function bytesToHex(bytes) {
-  let hex = ''
-  for (const byte of bytes) hex += byte.toString(16).padStart(2, '0')
-  return hex
+  let hex = "";
+  for (const byte of bytes) hex += byte.toString(16).padStart(2, "0");
+  return hex;
 }
 
 /**
@@ -308,12 +352,12 @@ function bytesToHex(bytes) {
  * @returns {Promise<Uint8Array|null>}
  */
 async function _remoteDestinationHash(link) {
-  const remote = link?.remoteIdentity
-  if (!remote) return null
-  const nameBytes = ENCODER.encode('rrcp.transport')
-  const nameHash = hexToBytes(sha256Hex(nameBytes)).subarray(0, 10)
-  const combined = new Uint8Array(nameHash.length + remote.identityHash.length)
-  combined.set(nameHash, 0)
-  combined.set(remote.identityHash, nameHash.length)
-  return hexToBytes(sha256Hex(combined)).subarray(0, 16)
+  const remote = link?.remoteIdentity;
+  if (!remote) return null;
+  const nameBytes = ENCODER.encode("rrcp.transport");
+  const nameHash = hexToBytes(sha256Hex(nameBytes)).subarray(0, 10);
+  const combined = new Uint8Array(nameHash.length + remote.identityHash.length);
+  combined.set(nameHash, 0);
+  combined.set(remote.identityHash, nameHash.length);
+  return hexToBytes(sha256Hex(combined)).subarray(0, 16);
 }

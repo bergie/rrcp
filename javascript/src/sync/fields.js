@@ -13,12 +13,12 @@
  * @returns {string}
  */
 export function quoteValue(value) {
-  const text = String(value)
-  if (text === '') return '""'
-  if (text.includes(' ') || text.includes('"') || text.includes('\\')) {
-    return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+  const text = String(value);
+  if (text === "") return '""';
+  if (text.includes(" ") || text.includes('"') || text.includes("\\")) {
+    return `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
   }
-  return text
+  return text;
 }
 
 /**
@@ -29,57 +29,59 @@ export function quoteValue(value) {
  */
 export function tokenize(line) {
   /** @type {Array<[string, string]>} */
-  const pairs = []
-  let i = 0
-  const length = line.length
+  const pairs = [];
+  let i = 0;
+  const length = line.length;
   while (i < length) {
-    while (i < length && line[i] === ' ') i++
-    if (i >= length) break
-    const eq = line.indexOf('=', i)
+    while (i < length && line[i] === " ") i++;
+    if (i >= length) break;
+    const eq = line.indexOf("=", i);
     if (eq === -1) {
-      throw new Error(`malformed token (no '='): ${JSON.stringify(line.slice(i))}`)
+      throw new Error(
+        `malformed token (no '='): ${JSON.stringify(line.slice(i))}`,
+      );
     }
-    const key = line.slice(i, eq)
-    if (!key || key.includes(' ')) {
-      throw new Error(`malformed token key: ${JSON.stringify(key)}`)
+    const key = line.slice(i, eq);
+    if (!key || key.includes(" ")) {
+      throw new Error(`malformed token key: ${JSON.stringify(key)}`);
     }
-    i = eq + 1
-    let value
+    i = eq + 1;
+    let value;
     if (i < length && line[i] === '"') {
-      i++
+      i++;
       /** @type {string[]} */
-      const chars = []
+      const chars = [];
       for (;;) {
         if (i >= length) {
-          throw new Error(`unterminated quoted value: ${JSON.stringify(line)}`)
+          throw new Error(`unterminated quoted value: ${JSON.stringify(line)}`);
         }
-        const ch = line[i]
-        if (ch === '\\' && i + 1 < length) {
-          chars.push(line[i + 1])
-          i += 2
-          continue
+        const ch = line[i];
+        if (ch === "\\" && i + 1 < length) {
+          chars.push(line[i + 1]);
+          i += 2;
+          continue;
         }
         if (ch === '"') {
-          i++
-          break
+          i++;
+          break;
         }
-        chars.push(ch)
-        i++
+        chars.push(ch);
+        i++;
       }
-      value = chars.join('')
+      value = chars.join("");
     } else {
-      const end = line.indexOf(' ', i)
+      const end = line.indexOf(" ", i);
       if (end === -1) {
-        value = line.slice(i)
-        i = length
+        value = line.slice(i);
+        i = length;
       } else {
-        value = line.slice(i, end)
-        i = end
+        value = line.slice(i, end);
+        i = end;
       }
     }
-    pairs.push([key, value])
+    pairs.push([key, value]);
   }
-  return pairs
+  return pairs;
 }
 
 /**
@@ -89,5 +91,5 @@ export function tokenize(line) {
  * @returns {string}
  */
 export function formatFields(pairs) {
-  return pairs.map(([key, value]) => `${key}=${quoteValue(value)}`).join(' ')
+  return pairs.map(([key, value]) => `${key}=${quoteValue(value)}`).join(" ");
 }

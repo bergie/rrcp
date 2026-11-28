@@ -25,7 +25,7 @@
  * @property {(path: string) => Promise<void>} [sync]
  */
 
-import * as fsPromises from 'node:fs/promises'
+import * as fsPromises from "node:fs/promises";
 
 /**
  * Node.js / Deno / Bun adapter backed by `node:fs/promises`.
@@ -34,35 +34,35 @@ import * as fsPromises from 'node:fs/promises'
  */
 export const nodeFs = {
   async mkdir(path, options) {
-    await fsPromises.mkdir(path, options)
+    await fsPromises.mkdir(path, options);
   },
   async readdir(path) {
-    return fsPromises.readdir(path)
+    return fsPromises.readdir(path);
   },
   async readFile(path) {
-    return fsPromises.readFile(path)
+    return fsPromises.readFile(path);
   },
   async writeFile(path, data) {
-    await fsPromises.writeFile(path, data)
+    await fsPromises.writeFile(path, data);
   },
   async appendFile(path, data) {
-    await fsPromises.appendFile(path, data)
+    await fsPromises.appendFile(path, data);
   },
   async stat(path) {
-    return fsPromises.stat(path)
+    return fsPromises.stat(path);
   },
   async unlink(path) {
-    await fsPromises.unlink(path)
+    await fsPromises.unlink(path);
   },
   async rename(from, to) {
-    await fsPromises.rename(from, to)
+    await fsPromises.rename(from, to);
   },
   async sync(path) {
-    const handle = await fsPromises.open(path, 'r')
+    const handle = await fsPromises.open(path, "r");
     try {
-      await handle.sync()
+      await handle.sync();
     } finally {
-      await handle.close()
+      await handle.close();
     }
   },
-}
+};

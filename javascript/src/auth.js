@@ -24,32 +24,32 @@ import {
   StateVector,
   Tuple,
   verifyOperation,
-} from '@reticulum/dacar'
+} from "@reticulum/dacar";
 
 /** Prefix of the Dacar object label for remote-execution commands. */
-export const CMD_OBJECT_PREFIX = 'rrcp:cmd'
+export const CMD_OBJECT_PREFIX = "rrcp:cmd";
 
 /** Prefix of the Dacar object label for every synced share (§3.1). */
-export const SYNC_OBJECT_PREFIX = 'rrcp:sync'
+export const SYNC_OBJECT_PREFIX = "rrcp:sync";
 
 /** Relation for pulling files from a share (§6.2 `sync-pull`). */
-export const RELATION_READ = 'read'
+export const RELATION_READ = "read";
 
 /** Relation for pushing manifests and deltas into a share (§6.2). */
-export const RELATION_WRITE = 'write'
+export const RELATION_WRITE = "write";
 
 /** Relation each share-scoped `cmd` requires (SPEC.md §5 scope examples). */
 const RELATION_BY_CMD = {
-  'sync-manifest': RELATION_WRITE,
-  'sync-delta': RELATION_WRITE,
-  'sync-pull': RELATION_READ,
-}
+  "sync-manifest": RELATION_WRITE,
+  "sync-delta": RELATION_WRITE,
+  "sync-pull": RELATION_READ,
+};
 
 /** Relation for invoking a remote-execution command. */
-export const RELATION_EXECUTE = 'execute'
+export const RELATION_EXECUTE = "execute";
 
 /** Administrative records that ride the protocol itself. */
-export const INFRASTRUCTURE_COMMANDS = new Set(['rrcp-ccs', 'rrcp-report'])
+export const INFRASTRUCTURE_COMMANDS = new Set(["rrcp-ccs", "rrcp-report"]);
 
 /**
  * Return `[objectId, relation]` `cmd` must be authorized for, or null for
@@ -62,14 +62,14 @@ export const INFRASTRUCTURE_COMMANDS = new Set(['rrcp-ccs', 'rrcp-report'])
  * @returns {Array<string>|null}
  */
 export function authorizationTarget(cmd, args) {
-  if (INFRASTRUCTURE_COMMANDS.has(cmd)) return null
-  const relation = RELATION_BY_CMD[cmd]
+  if (INFRASTRUCTURE_COMMANDS.has(cmd)) return null;
+  const relation = RELATION_BY_CMD[cmd];
   if (relation !== undefined) {
-    const share = (args || {}).share
-    if (!share) throw new Error('missing share arg')
-    return [shareObject(share), relation]
+    const share = args?.share;
+    if (!share) throw new Error("missing share arg");
+    return [shareObject(share), relation];
   }
-  return [`${CMD_OBJECT_PREFIX}:${cmd}`, RELATION_EXECUTE]
+  return [`${CMD_OBJECT_PREFIX}:${cmd}`, RELATION_EXECUTE];
 }
 
 /** A job's `cap` token is missing, malformed, or does not authorize it. */
@@ -80,7 +80,7 @@ export class AuthorizationError extends Error {}
  * @returns {string} e.g. `rrcp:sync:notes`
  */
 export function shareObject(share) {
-  return `${SYNC_OBJECT_PREFIX}:${share}`
+  return `${SYNC_OBJECT_PREFIX}:${share}`;
 }
 
 /**
@@ -88,7 +88,7 @@ export function shareObject(share) {
  * @returns {string|null} the share relation, or null when not share-scoped
  */
 export function requiredRelation(cmd) {
-  return RELATION_BY_CMD[cmd] || null
+  return RELATION_BY_CMD[cmd] || null;
 }
 
 /**
@@ -96,9 +96,9 @@ export function requiredRelation(cmd) {
  * @returns {string}
  */
 function bytesToBase64Url(bytes) {
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
 }
 
 /**
@@ -106,11 +106,11 @@ function bytesToBase64Url(bytes) {
  * @returns {Uint8Array}
  */
 function base64UrlToBytes(value) {
-  const b64 = value.replace(/-/g, '+').replace(/_/g, '/')
-  const binary = atob(b64)
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return bytes
+  const b64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
 /**
@@ -120,7 +120,7 @@ function base64UrlToBytes(value) {
  * @returns {string}
  */
 export function encodeCap(operation) {
-  return bytesToBase64Url(operation.toPayload())
+  return bytesToBase64Url(operation.toPayload());
 }
 
 /**
@@ -131,21 +131,20 @@ export function encodeCap(operation) {
  */
 export function decodeCap(value) {
   if (!value) {
-    throw new AuthorizationError('missing cap token')
+    throw new AuthorizationError("missing cap token");
   }
-  let payload
+  let payload;
   try {
-    payload = base64UrlToBytes(value)
+    payload = base64UrlToBytes(value);
   } catch {
-    throw new AuthorizationError('malformed cap token encoding')
+    throw new AuthorizationError("malformed cap token encoding");
   }
   try {
-    return Operation.fromPayload(payload)
+    return Operation.fromPayload(payload);
   } catch {
-    throw new AuthorizationError('malformed cap token payload')
+    throw new AuthorizationError("malformed cap token payload");
   }
 }
-
 
 /**
  * Issues capability grants for a share on behalf of its owner. The
@@ -161,13 +160,13 @@ export class ShareAuthority {
    * @param {{ now(): bigint }} [clock]
    */
   constructor(share, ownerIdentity, ownerHash, salt, clock) {
-    this.share = share
-    this.objectId = shareObject(share)
-    this.ownerIdentity = ownerIdentity
-    this.ownerHash = ownerHash
-    this.salt = salt ? new Uint8Array(salt) : new Uint8Array(SALT_SIZE)
-    this.hasher = new NamespaceHasher(this.salt)
-    this.clock = clock || new Clock()
+    this.share = share;
+    this.objectId = shareObject(share);
+    this.ownerIdentity = ownerIdentity;
+    this.ownerHash = ownerHash;
+    this.salt = salt ? new Uint8Array(salt) : new Uint8Array(SALT_SIZE);
+    this.hasher = new NamespaceHasher(this.salt);
+    this.clock = clock || new Clock();
   }
 
   /**
@@ -178,7 +177,7 @@ export class ShareAuthority {
    * @returns {Promise<string>}
    */
   async mint(relation, granteeHash) {
-    return this.mintGrant(this.objectId, relation, granteeHash)
+    return this.mintGrant(this.objectId, relation, granteeHash);
   }
 
   /**
@@ -189,7 +188,11 @@ export class ShareAuthority {
    * @returns {Promise<string>}
    */
   async mintCommand(cmd, granteeHash) {
-    return this.mintGrant(`${CMD_OBJECT_PREFIX}:${cmd}`, RELATION_EXECUTE, granteeHash)
+    return this.mintGrant(
+      `${CMD_OBJECT_PREFIX}:${cmd}`,
+      RELATION_EXECUTE,
+      granteeHash,
+    );
   }
 
   /**
@@ -201,7 +204,7 @@ export class ShareAuthority {
    * @returns {Promise<string>}
    */
   async mintGrant(objectId, relation, granteeHash) {
-    return this._issue(objectId, relation, granteeHash, Action.GRANT)
+    return this._issue(objectId, relation, granteeHash, Action.GRANT);
   }
 
   /**
@@ -212,7 +215,7 @@ export class ShareAuthority {
    * @returns {Promise<string>}
    */
   async revoke(relation, granteeHash) {
-    return this._issue(this.objectId, relation, granteeHash, Action.REVOKE)
+    return this._issue(this.objectId, relation, granteeHash, Action.REVOKE);
   }
 
   async _issue(objectId, relation, granteeHash, action) {
@@ -222,10 +225,10 @@ export class ShareAuthority {
       grantee: granteeHash,
       issuer: this.ownerHash,
       hasher: this.hasher,
-    })
-    const operation = new Operation({ tuple, action, hlc: this.clock.now() })
-    const signed = await operation.sign(this.ownerIdentity)
-    return encodeCap(signed)
+    });
+    const operation = new Operation({ tuple, action, hlc: this.clock.now() });
+    const signed = await operation.sign(this.ownerIdentity);
+    return encodeCap(signed);
   }
 }
 
@@ -242,17 +245,17 @@ export class SharePolicy {
    * @param {Uint8Array} [ownerPublicKey] 64-byte public key for the keyring
    */
   constructor(ownerHash, salt, ownerPublicKey) {
-    this.ownerHash = ownerHash
-    this.salt = salt ? new Uint8Array(salt) : new Uint8Array(SALT_SIZE)
-    this.state = new StateVector()
-    this.keyring = new Keyring()
+    this.ownerHash = ownerHash;
+    this.salt = salt ? new Uint8Array(salt) : new Uint8Array(SALT_SIZE);
+    this.state = new StateVector();
+    this.keyring = new Keyring();
     if (ownerPublicKey) {
-      this.keyring.registerSingle(ownerHash, ownerPublicKey)
+      this.keyring.registerSingle(ownerHash, ownerPublicKey);
     }
     this.engine = new Engine(
       new Config({ rootTrustAnchors: [ownerHash], primarySalt: this.salt }),
       this.state,
-    )
+    );
   }
 
   /**
@@ -263,11 +266,13 @@ export class SharePolicy {
    * @param {string} capValue
    */
   async applyPolicy(capValue) {
-    const operation = decodeCap(capValue)
+    const operation = decodeCap(capValue);
     if (!(await verifyOperation(operation, this.keyring))) {
-      throw new AuthorizationError('policy token signature verification failed')
+      throw new AuthorizationError(
+        "policy token signature verification failed",
+      );
     }
-    this.state.apply(operation)
+    this.state.apply(operation);
   }
 
   /**
@@ -279,9 +284,14 @@ export class SharePolicy {
    * @param {string} share
    */
   async authorize(cmd, capValue, senderHash, share) {
-    const relation = requiredRelation(cmd)
-    if (relation === null) return
-    await this.authorizeObject(shareObject(share), relation, capValue, senderHash)
+    const relation = requiredRelation(cmd);
+    if (relation === null) return;
+    await this.authorizeObject(
+      shareObject(share),
+      relation,
+      capValue,
+      senderHash,
+    );
   }
 
   /**
@@ -293,20 +303,20 @@ export class SharePolicy {
    * @param {Uint8Array} senderHash
    */
   async authorizeObject(objectId, relation, capValue, senderHash) {
-    const operation = decodeCap(capValue)
+    const operation = decodeCap(capValue);
     if (operation.action !== Action.GRANT) {
-      throw new AuthorizationError('cap token is not a GRANT operation')
+      throw new AuthorizationError("cap token is not a GRANT operation");
     }
     if (!(await verifyOperation(operation, this.keyring))) {
-      throw new AuthorizationError('cap token signature verification failed')
+      throw new AuthorizationError("cap token signature verification failed");
     }
-    this.state.apply(operation)
+    this.state.apply(operation);
     if (!(await this.engine.evaluate(objectId, relation, senderHash))) {
       throw new AuthorizationError(
         `${Array.from(senderHash)
-          .map((b) => b.toString(16).padStart(2, '0'))
-          .join('')} lacks ${relation} on ${objectId}`,
-      )
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("")} lacks ${relation} on ${objectId}`,
+      );
     }
   }
 }

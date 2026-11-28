@@ -10,12 +10,12 @@
 // payload at a time, and a browser variant can wrap the same reader
 // over any chunked source.
 
-import { sha256Hex } from '../sha256.js'
-import { formatFields, tokenize } from './fields.js'
-import { formatVer, parseVer } from './index.js'
+import { sha256Hex } from "../sha256.js";
+import { formatFields, tokenize } from "./fields.js";
+import { formatVer, parseVer } from "./index.js";
 
-export const FILE_DIRECTIVE = 'rncp-file'
-export const DEL_DIRECTIVE = 'rncp-del'
+export const FILE_DIRECTIVE = "rncp-file";
+export const DEL_DIRECTIVE = "rncp-del";
 
 /** A sync-delta stream is malformed or fails payload verification. */
 export class DeltaError extends Error {}
@@ -31,15 +31,16 @@ export class DeltaError extends Error {}
 export function validateRelPath(path) {
   if (
     !path ||
-    path.startsWith('/') ||
-    path.split('/').some((part) => part === '' || part === '.' || part === '..')
+    path.startsWith("/") ||
+    path.split("/").some((part) => part === "" || part === "." || part === "..")
   ) {
-    throw new DeltaError(`unsafe share path: ${JSON.stringify(path)}`)
+    throw new DeltaError(`unsafe share path: ${JSON.stringify(path)}`);
   }
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: framing characters are exactly what must be rejected in share paths
   if (/[\n\r\x00]/.test(path)) {
     throw new DeltaError(
       `share paths must not contain framing characters: ${JSON.stringify(path)}`,
-    )
+    );
   }
 }
 
@@ -48,11 +49,11 @@ export function validateRelPath(path) {
  * @returns {{ directive: string, rest: string[] }}
  */
 function parseHeader(text) {
-  const tokens = text.split(' ')
-  if (tokens.length < 2 || tokens[0] !== '#!') {
-    throw new DeltaError(`malformed delta header: ${JSON.stringify(text)}`)
+  const tokens = text.split(" ");
+  if (tokens.length < 2 || tokens[0] !== "#!") {
+    throw new DeltaError(`malformed delta header: ${JSON.stringify(text)}`);
   }
-  return { directive: tokens[1], rest: tokens.slice(2) }
+  return { directive: tokens[1], rest: tokens.slice(2) };
 }
 
 /**
@@ -60,34 +61,34 @@ function parseHeader(text) {
  * @param {string} line
  * @returns {Record<string, string>}
  */
-function parseKv(tokens, line) {
+function parseKv(tokens, _line) {
   /** @type {Record<string, string>} */
-  const fields = {}
-  let pairs
+  const fields = {};
+  let pairs;
   try {
-    pairs = tokenize(tokens.join(' '))
+    pairs = tokenize(tokens.join(" "));
   } catch (error) {
-    throw new DeltaError(String(error.message || error))
+    throw new DeltaError(String(error.message || error));
   }
   for (const [key, value] of pairs) {
     if (key in fields) {
-      throw new DeltaError(`malformed delta header field: duplicate ${JSON.stringify(key)}`)
+      throw new DeltaError(
+        `malformed delta header field: duplicate ${JSON.stringify(key)}`,
+      );
     }
-    fields[key] = value
+    fields[key] = value;
   }
-  return fields
+  return fields;
 }
 
-const ENCODER = new TextEncoder()
-const DECODER = new TextDecoder('utf-8')
-
-
+const ENCODER = new TextEncoder();
+const DECODER = new TextDecoder("utf-8");
 
 /** Builds a sync-delta stream with exact byte framing. */
 export class DeltaWriter {
   constructor() {
     /** @type {Uint8Array[]} */
-    this._parts = []
+    this._parts = [];
   }
 
   /**
@@ -98,17 +99,18 @@ export class DeltaWriter {
    * @param {{ mtime: number, ver: Record<string, number>, sha256?: string }} meta
    */
   addFile(path, data, { mtime, ver, sha256 }) {
-    validateRelPath(path)
-    const bytes = data instanceof Uint8Array ? data : ENCODER.encode(String(data))
-    const digest = sha256 || sha256Hex(bytes)
+    validateRelPath(path);
+    const bytes =
+      data instanceof Uint8Array ? data : ENCODER.encode(String(data));
+    const digest = sha256 || sha256Hex(bytes);
     const body = formatFields([
-      ['path', path],
-      ['sha256', digest],
-      ['mtime', Math.trunc(mtime)],
-      ['ver', formatVer(ver)],
-    ])
-    const header = `#! ${FILE_DIRECTIVE} ${bytes.length} ${body}\n`
-    this._parts.push(ENCODER.encode(header), bytes)
+      ["path", path],
+      ["sha256", digest],
+      ["mtime", Math.trunc(mtime)],
+      ["ver", formatVer(ver)],
+    ]);
+    const header = `#! ${FILE_DIRECTIVE} ${bytes.length} ${body}\n`;
+    this._parts.push(ENCODER.encode(header), bytes);
   }
 
   /**
@@ -118,26 +120,26 @@ export class DeltaWriter {
    * @param {{ mtime: number, ver: Record<string, number> }} meta
    */
   addDeletion(path, { mtime, ver }) {
-    validateRelPath(path)
+    validateRelPath(path);
     const body = formatFields([
-      ['path', path],
-      ['mtime', Math.trunc(mtime)],
-      ['ver', formatVer(ver)],
-    ])
-    const header = `#! ${DEL_DIRECTIVE} ${body}\n`
-    this._parts.push(ENCODER.encode(header))
+      ["path", path],
+      ["mtime", Math.trunc(mtime)],
+      ["ver", formatVer(ver)],
+    ]);
+    const header = `#! ${DEL_DIRECTIVE} ${body}\n`;
+    this._parts.push(ENCODER.encode(header));
   }
 
   /** @returns {Uint8Array} */
   getvalue() {
-    const total = this._parts.reduce((sum, part) => sum + part.length, 0)
-    const out = new Uint8Array(total)
-    let offset = 0
+    const total = this._parts.reduce((sum, part) => sum + part.length, 0);
+    const out = new Uint8Array(total);
+    let offset = 0;
     for (const part of this._parts) {
-      out.set(part, offset)
-      offset += part.length
+      out.set(part, offset);
+      offset += part.length;
     }
-    return out
+    return out;
   }
 }
 
@@ -145,8 +147,8 @@ export class DeltaWriter {
 export class DeltaReader {
   /** @param {Uint8Array} payload */
   constructor(payload) {
-    this._payload = payload
-    this._cursor = 0
+    this._payload = payload;
+    this._cursor = 0;
   }
 
   /**
@@ -154,9 +156,9 @@ export class DeltaReader {
    * @returns {string}
    */
   _line(end) {
-    const line = this._payload.subarray(this._cursor, end)
-    this._cursor = end + 1
-    return DECODER.decode(line)
+    const line = this._payload.subarray(this._cursor, end);
+    this._cursor = end + 1;
+    return DECODER.decode(line);
   }
 
   /**
@@ -166,22 +168,26 @@ export class DeltaReader {
    */
   *events() {
     while (this._cursor < this._payload.length) {
-      const nl = this._payload.indexOf(0x0a, this._cursor)
+      const nl = this._payload.indexOf(0x0a, this._cursor);
       if (nl === -1) {
-        throw new DeltaError('unterminated delta header at end of payload')
+        throw new DeltaError("unterminated delta header at end of payload");
       }
-      const text = this._line(nl)
-      if (!text) continue
-      const { directive, rest } = parseHeader(text)
+      const text = this._line(nl);
+      if (!text) continue;
+      const { directive, rest } = parseHeader(text);
       if (directive === FILE_DIRECTIVE) {
         if (!rest.length || !/^[0-9]+$/.test(rest[0])) {
-          throw new DeltaError(`missing byte length in delta header: ${JSON.stringify(text)}`)
+          throw new DeltaError(
+            `missing byte length in delta header: ${JSON.stringify(text)}`,
+          );
         }
-        yield this._readFile(Number(rest[0]), parseKv(rest.slice(1), text))
+        yield this._readFile(Number(rest[0]), parseKv(rest.slice(1), text));
       } else if (directive === DEL_DIRECTIVE) {
-        yield this._deletion(parseKv(rest, text))
+        yield this._deletion(parseKv(rest, text));
       } else {
-        throw new DeltaError(`unknown delta directive: ${JSON.stringify(directive)}`)
+        throw new DeltaError(
+          `unknown delta directive: ${JSON.stringify(directive)}`,
+        );
       }
     }
   }
@@ -192,29 +198,33 @@ export class DeltaReader {
    * @returns {Record<string, any>}
    */
   _readFile(length, fields) {
-    for (const key of ['path', 'sha256', 'mtime', 'ver']) {
+    for (const key of ["path", "sha256", "mtime", "ver"]) {
       if (!(key in fields)) {
-        throw new DeltaError(`${FILE_DIRECTIVE} header missing ${key}`)
+        throw new DeltaError(`${FILE_DIRECTIVE} header missing ${key}`);
       }
     }
-    validateRelPath(fields.path)
-    const data = this._payload.subarray(this._cursor, this._cursor + length)
+    validateRelPath(fields.path);
+    const data = this._payload.subarray(this._cursor, this._cursor + length);
     if (data.length !== length) {
-      throw new DeltaError(`truncated delta payload for ${JSON.stringify(fields.path)}`)
+      throw new DeltaError(
+        `truncated delta payload for ${JSON.stringify(fields.path)}`,
+      );
     }
-    this._cursor += length
-    const actual = sha256Hex(data)
+    this._cursor += length;
+    const actual = sha256Hex(data);
     if (actual !== fields.sha256) {
-      throw new DeltaError(`sha256 mismatch for ${JSON.stringify(fields.path)}`)
+      throw new DeltaError(
+        `sha256 mismatch for ${JSON.stringify(fields.path)}`,
+      );
     }
     return {
-      type: 'file',
+      type: "file",
       path: fields.path,
       sha256: fields.sha256,
       mtime: Number(fields.mtime),
       ver: parseVer(fields.ver),
       data,
-    }
+    };
   }
 
   /**
@@ -222,18 +232,18 @@ export class DeltaReader {
    * @returns {Record<string, any>}
    */
   _deletion(fields) {
-    for (const key of ['path', 'mtime', 'ver']) {
+    for (const key of ["path", "mtime", "ver"]) {
       if (!(key in fields)) {
-        throw new DeltaError(`${DEL_DIRECTIVE} header missing ${key}`)
+        throw new DeltaError(`${DEL_DIRECTIVE} header missing ${key}`);
       }
     }
-    validateRelPath(fields.path)
+    validateRelPath(fields.path);
     return {
-      type: 'deletion',
+      type: "deletion",
       path: fields.path,
       mtime: Number(fields.mtime),
       ver: parseVer(fields.ver),
-    }
+    };
   }
 }
 
@@ -243,7 +253,7 @@ export class DeltaReader {
  * @param {Uint8Array} data
  */
 export function iterDelta(data) {
-  return new DeltaReader(data).events()
+  return new DeltaReader(data).events();
 }
 
 /**
@@ -253,19 +263,21 @@ export function iterDelta(data) {
  * @returns {Uint8Array}
  */
 export function buildDelta(events) {
-  const writer = new DeltaWriter()
+  const writer = new DeltaWriter();
   for (const event of events) {
-    if (event.type === 'file') {
+    if (event.type === "file") {
       writer.addFile(event.path, event.data, {
         mtime: event.mtime,
         ver: event.ver,
         sha256: event.sha256,
-      })
-    } else if (event.type === 'deletion') {
-      writer.addDeletion(event.path, { mtime: event.mtime, ver: event.ver })
+      });
+    } else if (event.type === "deletion") {
+      writer.addDeletion(event.path, { mtime: event.mtime, ver: event.ver });
     } else {
-      throw new DeltaError(`unknown delta event type: ${JSON.stringify(event.type)}`)
+      throw new DeltaError(
+        `unknown delta event type: ${JSON.stringify(event.type)}`,
+      );
     }
   }
-  return writer.getvalue()
+  return writer.getvalue();
 }

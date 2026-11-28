@@ -9,11 +9,11 @@
 // to the *sender of the triggering job* (its envelope `src`), so they
 // work over any inbound link regardless of any configured peer.
 
-import { Envelope } from './envelope.js'
-import { RELATION_READ, RELATION_WRITE, ShareAuthority } from './auth.js'
+import { RELATION_READ, RELATION_WRITE, ShareAuthority } from "./auth.js";
+import { Envelope } from "./envelope.js";
 
 /** One week (§3.1 ttl default for daemon-issued jobs). */
-export const DEFAULT_TTL = 604800
+export const DEFAULT_TTL = 604800;
 
 /**
  * Routable destination for a reply to `envelope`: the sender's transport
@@ -25,8 +25,8 @@ export const DEFAULT_TTL = 604800
  * @returns {Uint8Array}
  */
 function senderDestination(envelope, context) {
-  if (context && context.senderDestinationHash) return context.senderDestinationHash
-  return hexToBytes(envelope.fields.src)
+  if (context?.senderDestinationHash) return context.senderDestinationHash;
+  return hexToBytes(envelope.fields.src);
 }
 
 /**
@@ -40,24 +40,24 @@ function senderDestination(envelope, context) {
  * @returns {Promise<Envelope>}
  */
 async function manifestEnvelope(engine, authority, identityHash, peerHash) {
-  const baseSeq = engine.index.seq
-  engine.index.bumpSeq()
+  const baseSeq = engine.index.seq;
+  engine.index.bumpSeq();
   const envelope = new Envelope(
     {
-      v: '1',
+      v: "1",
       id: randomId(),
-      grade: 'A',
+      grade: "A",
       src: bytesToHex(identityHash),
       dst: bytesToHex(peerHash),
       created: String(Math.trunc(Date.now() / 1000)),
       ttl: String(DEFAULT_TTL),
-      cmd: 'sync-manifest',
+      cmd: "sync-manifest",
       args: `share=${engine.index.share} base_seq=${baseSeq} new_seq=${engine.index.seq}`,
       cap: await authority.mint(RELATION_WRITE, identityHash),
     },
     engine.manifestPayload(),
-  )
-  return envelope
+  );
+  return envelope;
 }
 
 /**
@@ -70,15 +70,21 @@ async function manifestEnvelope(engine, authority, identityHash, peerHash) {
  * @param {Uint8Array} identityHash this node's identity hash (envelope src)
  * @param {{ ttl?: number, now?: number|(() => number) }} [options]
  */
-export function buildHandlers(engine, spool, authority, identityHash, options = {}) {
-  const ttl = options.ttl ?? DEFAULT_TTL
+export function buildHandlers(
+  engine,
+  spool,
+  authority,
+  identityHash,
+  options = {},
+) {
+  const ttl = options.ttl ?? DEFAULT_TTL;
 
   /** @returns {number} */
   function time() {
-    const now = options.now
-    if (now === undefined || now === null) return Math.trunc(Date.now() / 1000)
-    if (typeof now === 'function') return Math.trunc(now())
-    return Math.trunc(now)
+    const now = options.now;
+    if (now === undefined || now === null) return Math.trunc(Date.now() / 1000);
+    if (typeof now === "function") return Math.trunc(now());
+    return Math.trunc(now);
   }
 
   /**
@@ -90,10 +96,10 @@ export function buildHandlers(engine, spool, authority, identityHash, options = 
    * @returns {Promise<void>}
    */
   async function enqueue(cmd, grade, payload, relation, dstHash) {
-    const created = time()
+    const created = time();
     const envelope = new Envelope(
       {
-        v: '1',
+        v: "1",
         id: randomId(),
         grade,
         src: bytesToHex(identityHash),
@@ -105,8 +111,8 @@ export function buildHandlers(engine, spool, authority, identityHash, options = 
         cap: await authority.mint(relation, identityHash),
       },
       payload,
-    )
-    await spool.enqueue(envelope)
+    );
+    await spool.enqueue(envelope);
   }
 
   return {
@@ -114,22 +120,35 @@ export function buildHandlers(engine, spool, authority, identityHash, options = 
      * @param {any} envelope
      * @param {Record<string, string>} _args
      */
-    'sync-manifest': async (envelope, args, context) => {
-      const decision = await engine.receiveManifest(envelope.payload)
-      const replyTo = senderDestination(envelope, context)
+    "sync-manifest": async (envelope, args, context) => {
+      const decision = await engine.receiveManifest(envelope.payload);
+      const replyTo = senderDestination(envelope, context);
       if (decision.pull.length) {
-        const pullPayload = new TextEncoder().encode(decision.pull.join('\n') + '\n')
-        await enqueue('sync-pull', 'A', pullPayload, RELATION_READ, replyTo)
+        const pullPayload = new TextEncoder().encode(
+          `${decision.pull.join("\n")}\n`,
+        );
+        await enqueue("sync-pull", "A", pullPayload, RELATION_READ, replyTo);
       }
       if (decision.delta.length) {
-        await enqueue('sync-delta', 'G', decision.delta, RELATION_WRITE, replyTo)
+        await enqueue(
+          "sync-delta",
+          "G",
+          decision.delta,
+          RELATION_WRITE,
+          replyTo,
+        );
       }
       if (!args.no_ack) {
         // answer with our own manifest so the sender discovers local-only
         // edits; flagged no_ack=1 so the exchange terminates
-        const reply = await manifestEnvelope(engine, authority, identityHash, replyTo)
-        reply.fields.args += ' no_ack=1'
-        await spool.enqueue(reply)
+        const reply = await manifestEnvelope(
+          engine,
+          authority,
+          identityHash,
+          replyTo,
+        );
+        reply.fields.args += " no_ack=1";
+        await spool.enqueue(reply);
       }
     },
 
@@ -137,14 +156,20 @@ export function buildHandlers(engine, spool, authority, identityHash, options = 
      * @param {any} envelope
      * @param {Record<string, string>} _args
      */
-    'sync-pull': async (envelope, _args, context) => {
+    "sync-pull": async (envelope, _args, context) => {
       const paths = new TextDecoder()
         .decode(envelope.payload)
-        .split('\n')
-        .filter((path) => path)
-      const delta = await engine.buildPullDelta(paths)
+        .split("\n")
+        .filter((path) => path);
+      const delta = await engine.buildPullDelta(paths);
       if (delta.length) {
-        await enqueue('sync-delta', 'G', delta, RELATION_WRITE, senderDestination(envelope, context))
+        await enqueue(
+          "sync-delta",
+          "G",
+          delta,
+          RELATION_WRITE,
+          senderDestination(envelope, context),
+        );
       }
     },
 
@@ -152,15 +177,15 @@ export function buildHandlers(engine, spool, authority, identityHash, options = 
      * @param {any} envelope
      * @param {Record<string, string>} _args
      */
-    'sync-delta': async (envelope, _args, _context) => {
-      await engine.applyDelta(envelope.payload)
+    "sync-delta": async (envelope, _args, _context) => {
+      await engine.applyDelta(envelope.payload);
     },
-  }
+  };
 }
 
 /** @returns {string} */
 function randomId() {
-  return globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 8)
+  return globalThis.crypto.randomUUID().replace(/-/g, "").slice(0, 8);
 }
 
 /**
@@ -168,11 +193,11 @@ function randomId() {
  * @returns {Uint8Array}
  */
 function hexToBytes(hex) {
-  const bytes = new Uint8Array(hex.length / 2)
+  const bytes = new Uint8Array(hex.length / 2);
   for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   }
-  return bytes
+  return bytes;
 }
 
 /**
@@ -180,7 +205,7 @@ function hexToBytes(hex) {
  * @returns {string}
  */
 function bytesToHex(bytes) {
-  let hex = ''
-  for (const byte of bytes) hex += byte.toString(16).padStart(2, '0')
-  return hex
+  let hex = "";
+  for (const byte of bytes) hex += byte.toString(16).padStart(2, "0");
+  return hex;
 }

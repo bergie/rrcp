@@ -11,11 +11,11 @@
  * @type {Readonly<Record<string, string>>}
  */
 export const STANDARD_GRADES = Object.freeze({
-  0: 'Flash',
-  A: 'Priority',
-  G: 'Normal',
-  W: 'Bulk',
-})
+  0: "Flash",
+  A: "Priority",
+  G: "Normal",
+  W: "Bulk",
+});
 
 /**
  * Return true if `grade` is a single ASCII alphanumeric character.
@@ -27,7 +27,9 @@ export const STANDARD_GRADES = Object.freeze({
  * @returns {boolean}
  */
 export function isValidGrade(grade) {
-  return typeof grade === 'string' && grade.length === 1 && /[0-9A-Za-z]/.test(grade)
+  return (
+    typeof grade === "string" && grade.length === 1 && /[0-9A-Za-z]/.test(grade)
+  );
 }
 
 /**
@@ -40,9 +42,9 @@ export function isValidGrade(grade) {
  */
 export function gradeKey(grade) {
   if (!isValidGrade(grade)) {
-    throw new RangeError(`invalid grade: ${String(grade)}`)
+    throw new RangeError(`invalid grade: ${String(grade)}`);
   }
-  return grade.charCodeAt(0)
+  return grade.charCodeAt(0);
 }
 
 /**
@@ -56,5 +58,5 @@ export function gradeKey(grade) {
  * @returns {boolean}
  */
 export function isEligible(grade, maxGrade) {
-  return gradeKey(grade) <= gradeKey(maxGrade)
+  return gradeKey(grade) <= gradeKey(maxGrade);
 }

@@ -9,20 +9,20 @@
 // Filesystem access goes through the injectable FS contract
 // (`src/fs/node.js`) so the spool also runs in browsers.
 
-import { join } from 'node:path'
-import { nodeFs } from './fs/node.js'
-import { parse } from './envelope.js'
+import { join } from "node:path";
+import { parse } from "./envelope.js";
+import { nodeFs } from "./fs/node.js";
 
-const SEEN_RE = /^([0-9a-f]{64}|[0-9a-f]{32}-[0-9a-f]{8})$/
+const SEEN_RE = /^([0-9a-f]{64}|[0-9a-f]{32}-[0-9a-f]{8})$/;
 
 /** A spool directory operation failed. */
 export class SpoolError extends Error {}
 
 /** Spool subdirectories created on init (SPEC.md §2). */
-const DIRECTORIES = ['tmp', 'tx', 'custody', 'rx', 'seen', 'state']
+const DIRECTORIES = ["tmp", "tx", "custody", "rx", "seen", "state"];
 
 /** Queue directories holding `.rrcp` job files. */
-const QUEUES = ['tx', 'custody', 'rx']
+const QUEUES = ["tx", "custody", "rx"];
 
 /**
  * A crash-safe RRCP spool rooted at `root` (SPEC.md §2).
@@ -32,23 +32,25 @@ const QUEUES = ['tx', 'custody', 'rx']
  */
 export class Spool {
   /** @type {Promise<void>} */
-  #ready
+  #ready;
 
   /**
    * @param {string} root
    * @param {import('./fs/node.js').FS} [fs]
    */
   constructor(root, fs = nodeFs) {
-    this.root = root
-    this.fs = fs
+    this.root = root;
+    this.fs = fs;
     this.#ready = Promise.all(
-      DIRECTORIES.map((name) => fs.mkdir(join(root, name), { recursive: true })),
-    ).then(() => undefined)
+      DIRECTORIES.map((name) =>
+        fs.mkdir(join(root, name), { recursive: true }),
+      ),
+    ).then(() => undefined);
   }
 
   /** @returns {Promise<void>} Resolves once the spool tree exists. */
   get ready() {
-    return this.#ready
+    return this.#ready;
   }
 
   /**
@@ -60,16 +62,16 @@ export class Spool {
    * @returns {Promise<string>}
    */
   async enqueue(envelope) {
-    await this.ready
-    const staging = join(this.root, 'tmp', envelope.filename)
-    const destination = join(this.root, 'tx', envelope.filename)
+    await this.ready;
+    const staging = join(this.root, "tmp", envelope.filename);
+    const destination = join(this.root, "tx", envelope.filename);
     if (await exists(this.fs, destination)) {
-      throw new SpoolError(`job already queued: ${envelope.filename}`)
+      throw new SpoolError(`job already queued: ${envelope.filename}`);
     }
-    await this.writeSynced(staging, envelope.serialize())
-    await this.fs.rename(staging, destination)
-    await this.syncDir('tx')
-    return destination
+    await this.writeSynced(staging, envelope.serialize());
+    await this.fs.rename(staging, destination);
+    await this.syncDir("tx");
+    return destination;
   }
 
   /**
@@ -79,18 +81,18 @@ export class Spool {
    * @param {'tx'|'custody'|'rx'} [queue]
    * @returns {Promise<Array<{ envelope: import('./envelope.js').Envelope, path: string }>>}
    */
-  async jobs(queue = 'tx') {
+  async jobs(queue = "tx") {
     if (!QUEUES.includes(queue)) {
-      throw new SpoolError(`not a job queue: ${queue}`)
+      throw new SpoolError(`not a job queue: ${queue}`);
     }
-    const directory = join(this.root, queue)
-    const jobs = []
+    const directory = join(this.root, queue);
+    const jobs = [];
     for (const name of (await this.fs.readdir(directory)).slice().sort()) {
-      if (!name.endsWith('.rrcp')) continue
-      const path = join(directory, name)
-      jobs.push({ envelope: parse(await this.fs.readFile(path)), path })
+      if (!name.endsWith(".rrcp")) continue;
+      const path = join(directory, name);
+      jobs.push({ envelope: parse(await this.fs.readFile(path)), path });
     }
-    return jobs
+    return jobs;
   }
 
   /**
@@ -103,17 +105,17 @@ export class Spool {
    * @returns {Promise<import('./envelope.js').Envelope[]>}
    */
   async purgeExpired(now) {
-    const expired = []
-    for (const { envelope, path } of await this.jobs('tx')) {
+    const expired = [];
+    for (const { envelope, path } of await this.jobs("tx")) {
       if (envelope.expired(now)) {
-        await this.fs.unlink(path)
-        expired.push(envelope)
+        await this.fs.unlink(path);
+        expired.push(envelope);
       }
     }
     if (expired.length) {
-      await this.syncDir('tx')
+      await this.syncDir("tx");
     }
-    return expired
+    return expired;
   }
 
   /**
@@ -125,14 +127,14 @@ export class Spool {
    * @returns {Promise<import('./envelope.js').Envelope>}
    */
   async receive(data) {
-    const envelope = parse(data)
-    await this.ready
-    const staging = join(this.root, 'tmp', envelope.filename)
-    await this.writeSynced(staging, data)
-    const destination = join(this.root, 'rx', envelope.filename)
-    await this.fs.rename(staging, destination)
-    await this.syncDir('rx')
-    return envelope
+    const envelope = parse(data);
+    await this.ready;
+    const staging = join(this.root, "tmp", envelope.filename);
+    await this.writeSynced(staging, data);
+    const destination = join(this.root, "rx", envelope.filename);
+    await this.fs.rename(staging, destination);
+    await this.syncDir("rx");
+    return envelope;
   }
 
   /**
@@ -142,15 +144,15 @@ export class Spool {
    * @returns {Promise<string>}
    */
   async toCustody(envelope) {
-    await this.ready
-    const source = join(this.root, 'tx', envelope.filename)
+    await this.ready;
+    const source = join(this.root, "tx", envelope.filename);
     if (!(await exists(this.fs, source))) {
-      throw new SpoolError(`no such tx/ job: ${envelope.filename}`)
+      throw new SpoolError(`no such tx/ job: ${envelope.filename}`);
     }
-    const destination = join(this.root, 'custody', envelope.filename)
-    await this.fs.rename(source, destination)
-    await this.syncDir('custody')
-    return destination
+    const destination = join(this.root, "custody", envelope.filename);
+    await this.fs.rename(source, destination);
+    await this.syncDir("custody");
+    return destination;
   }
 
   /**
@@ -163,22 +165,22 @@ export class Spool {
    * @returns {Promise<string>}
    */
   async retryFromCustody(envelope) {
-    await this.ready
-    const source = join(this.root, 'custody', envelope.filename)
+    await this.ready;
+    const source = join(this.root, "custody", envelope.filename);
     if (!(await exists(this.fs, source))) {
-      throw new SpoolError(`no such custody/ job: ${envelope.filename}`)
+      throw new SpoolError(`no such custody/ job: ${envelope.filename}`);
     }
-    const data = await this.fs.readFile(source)
-    const queued = parse(data)
-    const destination = join(this.root, 'tx', queued.filename)
+    const data = await this.fs.readFile(source);
+    const queued = parse(data);
+    const destination = join(this.root, "tx", queued.filename);
     if (await exists(this.fs, destination)) {
-      return destination
+      return destination;
     }
-    const staging = join(this.root, 'tmp', queued.filename)
-    await this.writeSynced(staging, data)
-    await this.fs.rename(staging, destination)
-    await this.syncDir('tx')
-    return destination
+    const staging = join(this.root, "tmp", queued.filename);
+    await this.writeSynced(staging, data);
+    await this.fs.rename(staging, destination);
+    await this.syncDir("tx");
+    return destination;
   }
 
   /**
@@ -188,8 +190,8 @@ export class Spool {
    * @returns {Promise<boolean>}
    */
   async hasSeen(marker) {
-    validateSeenMarker(marker)
-    return exists(this.fs, join(this.root, 'seen', marker))
+    validateSeenMarker(marker);
+    return exists(this.fs, join(this.root, "seen", marker));
   }
 
   /**
@@ -201,11 +203,11 @@ export class Spool {
    * @returns {Promise<string>}
    */
   async markSeen(marker) {
-    await this.ready
-    validateSeenMarker(marker)
-    const path = join(this.root, 'seen', marker)
-    await this.fs.writeFile(path, new Uint8Array(0))
-    return path
+    await this.ready;
+    validateSeenMarker(marker);
+    const path = join(this.root, "seen", marker);
+    await this.fs.writeFile(path, new Uint8Array(0));
+    return path;
   }
 
   /**
@@ -213,9 +215,9 @@ export class Spool {
    * @param {Uint8Array} data
    */
   async writeSynced(path, data) {
-    await this.fs.writeFile(path, data)
+    await this.fs.writeFile(path, data);
     if (this.fs.sync) {
-      await this.fs.sync(path)
+      await this.fs.sync(path);
     }
   }
 
@@ -226,7 +228,7 @@ export class Spool {
    */
   async syncDir(name) {
     if (this.fs.sync) {
-      await this.fs.sync(join(this.root, name)).catch(() => {})
+      await this.fs.sync(join(this.root, name)).catch(() => {});
     }
   }
 }
@@ -235,8 +237,8 @@ export class Spool {
  * @param {string} marker
  */
 function validateSeenMarker(marker) {
-  if (typeof marker !== 'string' || !SEEN_RE.test(marker)) {
-    throw new SpoolError(`malformed seen/ marker: ${JSON.stringify(marker)}`)
+  if (typeof marker !== "string" || !SEEN_RE.test(marker)) {
+    throw new SpoolError(`malformed seen/ marker: ${JSON.stringify(marker)}`);
   }
 }
 
@@ -247,9 +249,9 @@ function validateSeenMarker(marker) {
  */
 async function exists(fs, path) {
   try {
-    await fs.stat(path)
-    return true
+    await fs.stat(path);
+    return true;
   } catch {
-    return false
+    return false;
   }
 }

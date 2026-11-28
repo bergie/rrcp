@@ -7,10 +7,10 @@
 // run, and share-scoped commands are rejected without a valid
 // capability for the authenticated sender.
 
-import { joinPath } from './paths.js'
-import { sha256Hex } from './sha256.js'
-import { AuthorizationError, authorizationTarget } from './auth.js'
-import { EnvelopeError, parse as parseEnvelope } from './envelope.js'
+import { AuthorizationError, authorizationTarget } from "./auth.js";
+import { EnvelopeError, parse as parseEnvelope } from "./envelope.js";
+import { joinPath } from "./paths.js";
+import { sha256Hex } from "./sha256.js";
 
 /** Envelope `args` are malformed. */
 export class ArgumentError extends Error {}
@@ -24,17 +24,17 @@ export class UnknownCommandError extends Error {}
  */
 export function parseArgs(value) {
   /** @type {Record<string, string>} */
-  const args = {}
-  for (const token of (value || '').split(' ')) {
-    if (!token) continue
-    const eq = token.indexOf('=')
-    const key = token.slice(0, eq)
+  const args = {};
+  for (const token of (value || "").split(" ")) {
+    if (!token) continue;
+    const eq = token.indexOf("=");
+    const key = token.slice(0, eq);
     if (eq <= 0 || !key || key in args) {
-      throw new ArgumentError(`malformed args token: ${JSON.stringify(token)}`)
+      throw new ArgumentError(`malformed args token: ${JSON.stringify(token)}`);
     }
-    args[key] = token.slice(eq + 1)
+    args[key] = token.slice(eq + 1);
   }
-  return args
+  return args;
 }
 
 /**
@@ -48,22 +48,22 @@ export class Receipt {
    * @param {{ reason?: string, size?: number, durationMs?: number }} [detail]
    */
   constructor(envelope, status, { reason, size = 0, durationMs = 0 } = {}) {
-    this.id = envelope.id
-    this.src = envelope.fields.src
-    this.cmd = envelope.cmd
-    this.grade = envelope.grade
-    this.status = status
-    this.reason = reason
-    this.size = size
-    this.durationMs = durationMs
-    this.custody = envelope.hasFlag('custody')
-    this.reportDelivery = envelope.hasFlag('report-deliv')
-    this.reportDeletion = envelope.hasFlag('report-del')
+    this.id = envelope.id;
+    this.src = envelope.fields.src;
+    this.cmd = envelope.cmd;
+    this.grade = envelope.grade;
+    this.status = status;
+    this.reason = reason;
+    this.size = size;
+    this.durationMs = durationMs;
+    this.custody = envelope.hasFlag("custody");
+    this.reportDelivery = envelope.hasFlag("report-deliv");
+    this.reportDeletion = envelope.hasFlag("report-del");
   }
 
   toString() {
-    const detail = this.reason ? ` (${this.reason})` : ''
-    return `<Receipt ${this.id} ${this.status}${detail}>`
+    const detail = this.reason ? ` (${this.reason})` : "";
+    return `<Receipt ${this.id} ${this.status}${detail}>`;
   }
 }
 
@@ -71,20 +71,20 @@ export class Receipt {
 class MalformedEnvelope {
   /** @param {string} name */
   constructor(name) {
-    this.id = name.endsWith('.rrcp') ? name.slice(0, -'.rrcp'.length) : name
-    this.fields = { src: '-' }
-    this.cmd = '-'
-    this.grade = '-'
+    this.id = name.endsWith(".rrcp") ? name.slice(0, -".rrcp".length) : name;
+    this.fields = { src: "-" };
+    this.cmd = "-";
+    this.grade = "-";
   }
 
   /** @returns {boolean} */
   hasFlag() {
-    return false
+    return false;
   }
 
   /** @returns {string} */
   sha256() {
-    return ''
+    return "";
   }
 }
 
@@ -99,17 +99,18 @@ export class Dispatcher {
    * @param {number|(() => number)} [now]
    */
   constructor(spool, policy, handlers, now) {
-    this.spool = spool
-    this.policy = policy
-    this.handlers = { ...handlers }
-    this._now = now
+    this.spool = spool;
+    this.policy = policy;
+    this.handlers = { ...handlers };
+    this._now = now;
   }
 
   /** @returns {number} */
   _time() {
-    if (this._now === null || this._now === undefined) return Math.trunc(Date.now() / 1000)
-    if (typeof this._now === 'function') return Math.trunc(this._now())
-    return Math.trunc(this._now)
+    if (this._now === null || this._now === undefined)
+      return Math.trunc(Date.now() / 1000);
+    if (typeof this._now === "function") return Math.trunc(this._now());
+    return Math.trunc(this._now);
   }
 
   /**
@@ -123,16 +124,16 @@ export class Dispatcher {
    * @returns {Promise<Receipt[]>}
    */
   async processRx({
-    bearer = '-',
+    bearer = "-",
     now,
     senderHash = null,
     senderDestinationHash = null,
   } = {}) {
-    const receipts = []
-    const directory = joinPath(this.spool.root, 'rx')
-    const names = (await this.spool.fs.readdir(directory)).slice().sort()
+    const receipts = [];
+    const directory = joinPath(this.spool.root, "rx");
+    const names = (await this.spool.fs.readdir(directory)).slice().sort();
     for (const name of names) {
-      if (!name.endsWith('.rrcp')) continue
+      if (!name.endsWith(".rrcp")) continue;
       receipts.push(
         await this._processPath(
           joinPath(directory, name),
@@ -141,9 +142,9 @@ export class Dispatcher {
           senderHash,
           senderDestinationHash,
         ),
-      )
+      );
     }
-    return receipts
+    return receipts;
   }
 
   /**
@@ -154,20 +155,32 @@ export class Dispatcher {
    * @returns {Promise<Receipt>}
    */
   async _processPath(path, bearer, now, senderHash, senderDestinationHash) {
-    const started = Date.now()
-    const resolvedNow = now === undefined ? this._time() : Math.trunc(now)
-    const size = (await this.spool.fs.stat(path)).size
+    const started = Date.now();
+    const resolvedNow = now === undefined ? this._time() : Math.trunc(now);
+    const size = (await this.spool.fs.stat(path)).size;
     /** @type {any} */
-    let envelope
+    let envelope;
     try {
-      envelope = parseEnvelope(await this.spool.fs.readFile(path))
+      envelope = parseEnvelope(await this.spool.fs.readFile(path));
     } catch (error) {
-      if (!(error instanceof EnvelopeError)) throw error
-      await this.spool.fs.unlink(path)
-      const durationMs = Date.now() - started
-      envelope = new MalformedEnvelope(path.split('/').pop() || path)
-      await this._log(resolvedNow, envelope, size, durationMs, bearer, 'rejected', 'malformed-envelope')
-      return new Receipt(envelope, 'rejected', { reason: 'malformed-envelope', size, durationMs })
+      if (!(error instanceof EnvelopeError)) throw error;
+      await this.spool.fs.unlink(path);
+      const durationMs = Date.now() - started;
+      envelope = new MalformedEnvelope(path.split("/").pop() || path);
+      await this._log(
+        resolvedNow,
+        envelope,
+        size,
+        durationMs,
+        bearer,
+        "rejected",
+        "malformed-envelope",
+      );
+      return new Receipt(envelope, "rejected", {
+        reason: "malformed-envelope",
+        size,
+        durationMs,
+      });
     }
     const { status, reason } = await this._run(
       envelope,
@@ -175,12 +188,20 @@ export class Dispatcher {
       resolvedNow,
       senderHash,
       senderDestinationHash,
-    )
-    const durationMs = Date.now() - started
+    );
+    const durationMs = Date.now() - started;
     // every terminal state consumes the job from rx/
-    await this.spool.fs.unlink(path)
-    await this._log(resolvedNow, envelope, size, durationMs, bearer, status, reason)
-    return new Receipt(envelope, status, { reason, size, durationMs })
+    await this.spool.fs.unlink(path);
+    await this._log(
+      resolvedNow,
+      envelope,
+      size,
+      durationMs,
+      bearer,
+      status,
+      reason,
+    );
+    return new Receipt(envelope, status, { reason, size, durationMs });
   }
 
   /**
@@ -192,7 +213,7 @@ export class Dispatcher {
    * @param {Uint8Array|null} senderHash
    * @returns {Promise<{ status: string, reason?: string }>}
    */
-  async _run(envelope, path, now, senderHash, senderDestinationHash) {
+  async _run(envelope, _path, now, senderHash, senderDestinationHash) {
     // Replay marker: digest over the FULL serialized envelope, not just
     // the payload. A retransmitted job has byte-identical serialization
     // and is deduplicated; a new job that merely carries an identical
@@ -200,32 +221,32 @@ export class Dispatcher {
     // point) is processed again — handlers are idempotent. Payload-only
     // markers were observed live to permanently swallow periodic
     // manifests, so one-sided peer edits were never discovered.
-    const marker = sha256Hex(envelope.serialize())
+    const marker = sha256Hex(envelope.serialize());
 
     // 1. Deduplication (§5): replayed jobs get a duplicate ACK if the
     // sender asked for custody, and are dropped.
     if (await this.spool.hasSeen(marker)) {
-      return { status: 'duplicate' }
+      return { status: "duplicate" };
     }
 
     // 2. Expiration check (§5): past created + ttl the job dies.
     if (envelope.expired(now)) {
-      return { status: 'expired' }
+      return { status: "expired" };
     }
 
-    const cmd = envelope.cmd
-    const handler = this.handlers[cmd]
+    const cmd = envelope.cmd;
+    const handler = this.handlers[cmd];
     if (handler === undefined) {
-      return { status: 'rejected', reason: 'unknown-cmd' }
+      return { status: "rejected", reason: "unknown-cmd" };
     }
 
     /** @type {Record<string, string>} */
-    let args
+    let args;
     try {
-      args = parseArgs(envelope.fields.args || '')
+      args = parseArgs(envelope.fields.args || "");
     } catch (error) {
-      if (!(error instanceof ArgumentError)) throw error
-      return { status: 'rejected', reason: 'malformed-args' }
+      if (!(error instanceof ArgumentError)) throw error;
+      return { status: "rejected", reason: "malformed-args" };
     }
 
     // 3. Dacar authorization (§5): every user command requires a valid
@@ -233,27 +254,32 @@ export class Dispatcher {
     // share, other commands an execute grant on rrcp:cmd:<cmd> —
     // granted to the authenticated sender.
     /** @type {[string, string]|null} */
-    let target
+    let target;
     try {
-      target = authorizationTarget(cmd, args)
+      target = authorizationTarget(cmd, args);
     } catch {
-      return { status: 'rejected', reason: 'malformed-args' }
+      return { status: "rejected", reason: "malformed-args" };
     }
     if (target !== null) {
-      const [objectId, relation] = target
-      let grantee = senderHash
+      const [objectId, relation] = target;
+      let grantee = senderHash;
       if (grantee === null || grantee === undefined) {
         try {
-          grantee = hexToBytes(envelope.fields.src)
+          grantee = hexToBytes(envelope.fields.src);
         } catch {
-          return { status: 'rejected', reason: 'malformed-args' }
+          return { status: "rejected", reason: "malformed-args" };
         }
       }
       try {
-        await this.policy.authorizeObject(objectId, relation, envelope.fields.cap || '', grantee)
+        await this.policy.authorizeObject(
+          objectId,
+          relation,
+          envelope.fields.cap || "",
+          grantee,
+        );
       } catch (error) {
-        if (!(error instanceof AuthorizationError)) throw error
-        return { status: 'rejected', reason: 'cap-denied' }
+        if (!(error instanceof AuthorizationError)) throw error;
+        return { status: "rejected", reason: "cap-denied" };
       }
     }
 
@@ -261,16 +287,16 @@ export class Dispatcher {
     // Handlers receive the connection context (link-attested sender
     // identity hash and the sender's transport destination hash) so
     // reply jobs are addressed to a routable destination.
-    const context = { senderHash, senderDestinationHash }
+    const context = { senderHash, senderDestinationHash };
     try {
-      await handler(envelope, args, context)
+      await handler(envelope, args, context);
     } catch {
-      return { status: 'rejected', reason: 'handler-error' }
+      return { status: "rejected", reason: "handler-error" };
     }
 
     // 5. Commit: mark seen so replays are caught.
-    await this.spool.markSeen(marker)
-    return { status: 'delivered' }
+    await this.spool.markSeen(marker);
+    return { status: "delivered" };
   }
 
   /**
@@ -285,11 +311,14 @@ export class Dispatcher {
    * @param {string|undefined} reason
    */
   async _log(now, envelope, size, durationMs, bearer, status, reason) {
-    const statusToken = reason ? `${status}:${reason}` : status
+    const statusToken = reason ? `${status}:${reason}` : status;
     const line =
       `${now} ${envelope.fields.src} ${size} ${durationMs} ${bearer} ` +
-      `${envelope.grade} ${envelope.cmd} ${statusToken}\n`
-    await this.spool.fs.appendFile(joinPath(this.spool.root, 'state', 'xferlog'), new TextEncoder().encode(line))
+      `${envelope.grade} ${envelope.cmd} ${statusToken}\n`;
+    await this.spool.fs.appendFile(
+      joinPath(this.spool.root, "state", "xferlog"),
+      new TextEncoder().encode(line),
+    );
   }
 }
 
@@ -299,11 +328,11 @@ export class Dispatcher {
  */
 function hexToBytes(hex) {
   if (!/^[0-9a-f]*$/.test(hex) || hex.length % 2 !== 0) {
-    throw new RangeError('malformed hex')
+    throw new RangeError("malformed hex");
   }
-  const out = new Uint8Array(hex.length / 2)
+  const out = new Uint8Array(hex.length / 2);
   for (let i = 0; i < out.length; i++) {
-    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   }
-  return out
+  return out;
 }

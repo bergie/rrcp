@@ -10,8 +10,8 @@
  * @returns {string}
  */
 export function joinPath(...parts) {
-  const joined = parts.filter((part) => part !== '' && part != null).join('/')
-  return joined.replace(/\/{2,}/g, '/')
+  const joined = parts.filter((part) => part !== "" && part != null).join("/");
+  return joined.replace(/\/{2,}/g, "/");
 }
 
 /**
@@ -19,8 +19,8 @@ export function joinPath(...parts) {
  * @returns {string} directory portion, '' when there is none
  */
 export function dirnamePath(path) {
-  const idx = path.lastIndexOf('/')
-  return idx === -1 ? '' : path.slice(0, idx)
+  const idx = path.lastIndexOf("/");
+  return idx === -1 ? "" : path.slice(0, idx);
 }
 
 /**
@@ -28,10 +28,10 @@ export function dirnamePath(path) {
  * @returns {{ stem: string, ext: string }}
  */
 export function splitExt(path) {
-  const slash = path.lastIndexOf('/')
-  const dot = path.lastIndexOf('.')
+  const slash = path.lastIndexOf("/");
+  const dot = path.lastIndexOf(".");
   if (dot > slash + 1) {
-    return { stem: path.slice(0, dot), ext: path.slice(dot) }
+    return { stem: path.slice(0, dot), ext: path.slice(dot) };
   }
-  return { stem: path, ext: '' }
+  return { stem: path, ext: "" };
 }
