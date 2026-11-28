@@ -32,34 +32,37 @@ That pulls in `rns` (Reticulum) and `dacar` — both are the canonical libraries
 
 These steps happen once per share, on any machine (they only produce small files to copy around).
 
-**Share owner key** — an Ed25519 key whose public hash is the Dacar trust anchor for the share:
-
-```python
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives import serialization
-
-key = Ed25519PrivateKey.generate()
-open("owner.pem", "wb").write(key.private_bytes(
-    serialization.Encoding.PEM,
-    serialization.PrivateFormat.PKCS8,
-    serialization.NoEncryption(),
-))
-```
-
-**Namespace salt** — 32 random bytes, shared by all nodes of the share:
+**Node identities** — one per node, generated (or inspected) with the RRCP provisioning tool. Each command is idempotent: an existing file is loaded and re-printed, never regenerated:
 
 ```sh
-python3 -c "import os; print(os.urandom(32).hex())"
+rrcp-provision identity node-a.identity
+# identity: 229f6248223ec5096f94b21b7b00f2bd
+# destination: 096f0e32eff4d7d050690ce5a29eec70  # use as --peer on remote nodes
+
+rrcp-provision identity node-b.identity
 ```
 
-**Node identities** — one per node, generated before first boot:
+The `destination:` line is the node's `rrcp.transport` destination hash — exactly the value other nodes pass as `--peer`. Because it is derived offline from the identity, **both sides can be wired up before either daemon ever boots**, and nobody has to scrape it from a running daemon's log.
+
+**Share owner identity** — a full RNS identity whose hash is the Dacar trust anchor for the share (the issuer of every grant):
 
 ```sh
-python3 -c "import RNS; RNS.Identity().to_file('node-a.identity')"
-python3 -c "import RNS; RNS.Identity().to_file('node-b.identity')"
+rrcp-provision owner owner.identity
+# owner: 8f3a1c9b2e4d7011aabbccddeeff0011  # Dacar trust anchor / issuer hash
 ```
 
-Distribute to each node: its identity file, plus `owner.pem` and the salt (all nodes of a share hold the same owner key and salt in this reference provisioning).
+The owner identity is an ordinary RNS identity file — the same format the `dacar` CLI manages — so key material moves between the tools unchanged.
+
+**Namespace salt** — 32 random bytes, shared by all nodes of the share. Dacar's own CLI manages it (along with the grant state); initializing the owner's Dacar store with the owner identity gives you both:
+
+```sh
+dacar init --store dacar-owner --identity owner.identity   # random salt
+dacar config show --reveal --store dacar-owner             # prints the 64-hex salt
+```
+
+The `primary` salt value is what every node passes as `--salt`.
+
+Distribute to each node: its identity file, plus the owner identity and the salt (all nodes of a share hold the same owner key and salt in this reference provisioning). See "Adding a peer" below for the finer-grained flow, where nodes hold only grants instead of the owner key.
 
 ## 2. Reticulum interfaces
 
@@ -107,14 +110,14 @@ Node A owns existing files and dials node B; node B just listens (note: no `--pe
 # node B — start first, note the printed destination hash
 rrcpd --spool spool-b --share notes --share-root ~/notes-b \
       --node lilleoe --identity node-b.identity \
-      --owner-key owner.pem --salt <salt-hex> \
+      --owner-key owner.identity --salt <salt-hex> \
       --rns-config rns-b --interval 15
 # rrcpd: announcing 096f0e32eff4d7d050690ce5a29eec70
 
 # node A — --peer is B's announced destination hash
 rrcpd --spool spool-a --share notes --share-root ~/notes-a \
       --node tdeck --identity node-a.identity \
-      --owner-key owner.pem --salt <salt-hex> \
+      --owner-key owner.identity --salt <salt-hex> \
       --rns-config rns-a --interval 15 \
       --peer 096f0e32eff4d7d050690ce5a29eec70
 ```
@@ -156,11 +159,29 @@ Restarts are safe: each node persists its share index to `spool/state/sync-<shar
 
 ## Adding a peer
 
-Because every node holds the owner key in this provisioning, a new node only needs: its own identity, the owner key, the salt, the share name, and one existing node's destination hash as `--peer`. Its first inbound manifest triggers the reply-manifest handshake and it converges without further configuration.
+**Shared owner key (simplest).** Every node holds the owner identity: a new node needs its own identity, the owner identity, the salt, the share name, and one existing node's destination hash as `--peer`. Its first inbound manifest triggers the reply-manifest handshake and it converges without further configuration.
 
-To grant a peer without handing it the owner key, mint caps with the owner key on your machine and provision the peer with a policy that pins the owner's public key — see `rrcp.auth.ShareAuthority.mint` and `rrcp.auth.SharePolicy`. Wiring that flow into the CLI is future work; the library API is there.
+**Provisioned grants (finer-grained).** A peer does not need the owner key — it can hold only grant tokens minted by the owner. The issuer hashes follow the RNS identity convention, so the `dacar` CLI can mint them directly (base64url or hex tokens both work as `--cap` values):
 
-## JavaScript implementation
+```sh
+# on the owner's machine: mint read and write grants for the peer
+rrcp-provision identity new-node.identity       # peer runs this, shares the identity hash
+dacar grant <peer-identity-hash> write rrcp:sync:notes --no-apply > write.grant
+dacar grant <peer-identity-hash> read  rrcp:sync:notes --no-apply > read.grant
+```
+
+Each grant payload prints as hex on stdout — directly usable as an RRCP `--cap` value (SPEC.md §3.1 allows base64url-or-hex tokens). The peer pins the owner's public key instead of holding it — `rrcpd` prints what it needs if you pass only `--owner-public-key`:
+
+```sh
+rrcpd --spool spool-c --share notes --share-root ~/notes-c \
+      --node tdeck2 --identity new-node.identity \
+      --owner-public-key <owner 64-byte RNS public key as hex> \
+      --cap write=$(cat write.grant) --cap read=$(cat read.grant) \
+      --salt <salt-hex> --rns-config rns-c --interval 15 \
+      --peer 096f0e32eff4d7d050690ce5a29eec70
+```
+
+`--cap` labels each token with the relation it grants (`read`, `write`, or `execute` for remote-execution commands like `rss-fetch`); at startup the daemon verifies every share-relation token against the pinned owner key and checks it actually grants this node on the share, so a mistyped or stale token fails fast instead of producing jobs every receiver rejects. Grant/revocation propagation through the mesh is future work — until then, revoked tokens must be re-provisioned by restarting the affected node without them.
 
 The JS port is a browser-portable library (injectable filesystem adapter, `@reticulum/*` transport): `javascript/src/` mirrors the Python modules one-to-one and cross-language parity is enforced by fixtures. For Node.js daemon-style usage, mirror the wiring in `javascript/test/interop.test.js` — it boots `Reticulum`, creates the transport, wires `buildHandlers` into a `Dispatcher`, and syncs with a real Python peer over an RNS TCP link (that test is the python↔js interop proof).
 
@@ -169,5 +190,5 @@ The JS port is a browser-portable library (injectable filesystem adapter, `@reti
 - **`no announced identity known for ...`** at startup — the peer's announce has not propagated yet; `rrcpd` retries every five seconds, so this is normal for the first seconds after a cold start.
 - **`duplicate` receipts in xferlog** — expected and harmless: a byte-identical retransmission, or a pull-reply for content that already arrived by direct push, was ignored by replay protection.
 - **`rejected:handler-error`** — a handler raised; with current versions this should not occur, and the job is left uncommitted so a later delivery can retry it.
-- **`rejected:cap-denied`** — the job's Dacar token did not authorize the sender for the required relation (`read` for pulls, `write` for manifests and deltas). Check that both nodes share the same `owner.pem` and salt, and that the sending node holds the owner key.
+- **`rejected:cap-denied`** — the job's Dacar token did not authorize the sender for the required relation (`read` for pulls, `write` for manifests and deltas). Check that both nodes share the same owner identity and salt, and that the sending node holds the owner key (or carries a provisioned grant for the relation, see "Adding a peer").
 - **Nothing syncs and no xferlog lines appear** — check that the RNS interfaces actually connected (`rrcpd` prints nothing about interfaces; run `rnstatus` from the `rns` package against the same config), and that `--peer` holds the peer's destination hash as printed by its `rrcpd: announcing ...` line.

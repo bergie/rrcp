@@ -34,9 +34,12 @@ paths embed a hash of the entry GUID, making them content-stable.
 ## Provisioning
 
 The gateway needs the same provisioning as any sync node: the share
-owner key (`--owner-key`), namespace salt (`--salt`), its own RNS
-identity, and a node name used as the version-vector origin on
-generated notes.
+owner identity (`--owner-key`, an RNS identity file — see
+docs/file-sync.md for the `rrcp-provision` flow), namespace salt
+(`--salt`), its own RNS identity, and a node name used as the
+version-vector origin on generated notes. It can also run with
+provisioned grants instead: `--owner-public-key` plus
+`--cap write=<token>` for its sync-delta replies.
 
 ## Running it
 
@@ -44,7 +47,7 @@ On the internet-connected host:
 
 ```sh
 rrcp-gateway --spool spool-g --share notes --node gateway \
-             --identity gateway.identity --owner-key owner.pem \
+             --identity gateway.identity --owner-key owner.identity \
              --salt <salt-hex> --rns-config rns-g \
              --command rss-fetch
 # rrcp-gateway: announcing 688deec70c62554ebb8193c29ee9581d
@@ -60,7 +63,7 @@ On your sync node (one that dials the gateway with `--peer`):
 ```sh
 rrcpd --spool spool-a --share notes --share-root ~/vault \
       --node tdeck --identity node-a.identity \
-      --owner-key owner.pem --salt <salt-hex> \
+      --owner-key owner.identity --salt <salt-hex> \
       --rns-config rns-a --interval 15 \
       --peer 688deec70c62554ebb8193c29ee9581d
 ```
@@ -71,7 +74,7 @@ From the sync node (or any node sharing its spool):
 
 ```sh
 rrcp --spool spool-a --identity node-a.identity \
-     --owner-key owner.pem --salt <salt-hex> \
+     --owner-key owner.identity --salt <salt-hex> \
      --peer 688deec70c62554ebb8193c29ee9581d \
      --cmd rss-fetch \
      --arg url=https://example.org/feed.xml \
@@ -125,7 +128,8 @@ render, reply-as-sync-delta.
 
 - Feed parsing is RSS 2.0 + Atom via `xml.etree`; descriptions are
   crudely tag-stripped to plain text.
-- The gateway must hold the share owner key in the current provisioning
-  model (it mints the `sync-delta` write cap for its replies).
+- The gateway must hold the share owner key (or a provisioned
+  `write` grant via `--owner-public-key` + `--cap`): it mints the
+  `sync-delta` write cap for its replies.
 - HTTP fetches use a 20-second timeout and a descriptive User-Agent;
   there is no proxy support yet.
