@@ -34,6 +34,8 @@ dependencies = [
 
 [project.scripts]
 rrcpd = "rrcp.cli:main"
+rrcp = "rrcp.enqueue:main"
+rrcp-gateway = "rrcp.gateway:main"
 
 [project.urls]
 Specification = "https://github.com/bergie/rrcp/blob/main/SPEC.md"

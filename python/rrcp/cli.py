@@ -200,7 +200,8 @@ def run_daemon(args):
                     )
                 next_scan = now + args.interval
             if transport.links:
-                transport.drain(transport.links[-1])
+                for link in list(transport.links):
+                    transport.drain(link)
             time.sleep(0.2)
     except KeyboardInterrupt:
         print("rrcpd: shutting down", file=sys.stderr)

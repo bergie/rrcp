@@ -32,11 +32,18 @@ from dacar.verifier import Keyring, verify_operation
 #: Prefix of the Dacar object label for every synced share (§3.1 ``args``).
 SYNC_OBJECT_PREFIX = "rrcp:sync"
 
+#: Prefix of the Dacar object label for remote-execution commands: a node
+#: must hold an ``execute`` grant on ``rrcp:cmd:<cmd>`` to invoke it.
+CMD_OBJECT_PREFIX = "rrcp:cmd"
+
 #: Relation for pulling files from a share (SPEC.md §6.2 ``sync-pull``).
 RELATION_READ = "read"
 
 #: Relation for pushing manifests and deltas into a share (§6.2).
 RELATION_WRITE = "write"
+
+#: Relation for invoking a remote-execution command.
+RELATION_EXECUTE = "execute"
 
 #: Relation each share-scoped ``cmd`` requires (SPEC.md §5 scope examples).
 _RELATION_BY_CMD = {
@@ -44,6 +51,10 @@ _RELATION_BY_CMD = {
     "sync-delta": RELATION_WRITE,
     "sync-pull": RELATION_READ,
 }
+
+#: Administrative records (custody signals, disposition reports) that ride
+#: the protocol itself and are not user-invokable commands.
+INFRASTRUCTURE_COMMANDS = frozenset(("rrcp-ccs", "rrcp-report"))
 
 
 class AuthorizationError(PermissionError):
@@ -58,6 +69,26 @@ def share_object(share):
 def required_relation(cmd):
     """Return the share relation *cmd* requires, or None if not share-scoped."""
     return _RELATION_BY_CMD.get(cmd)
+
+
+def authorization_target(cmd, args):
+    """Return ``(object_id, relation)`` *cmd* must be authorized for.
+
+    Sync verbs authorize against ``rrcp:sync:<share>`` with the relation
+    the verb needs; every other user command authorizes against
+    ``rrcp:cmd:<cmd>`` with ``execute``; infrastructure records (custody
+    signals, disposition reports) need no grant. Raises ValueError when a
+    sync verb carries no ``share`` arg.
+    """
+    if cmd in INFRASTRUCTURE_COMMANDS:
+        return None
+    relation = _RELATION_BY_CMD.get(cmd)
+    if relation is not None:
+        share = (args or {}).get("share")
+        if not share:
+            raise ValueError("missing share arg")
+        return share_object(share), relation
+    return f"{CMD_OBJECT_PREFIX}:{cmd}", RELATION_EXECUTE
 
 
 def encode_cap(operation):
@@ -97,32 +128,32 @@ class ShareAuthority:
         self.clock = clock if clock is not None else Clock()
 
     def mint(self, relation, grantee_hash):
-        """Mint a signed GRANT operation for *relation*, base64url-encoded."""
-        operation = Operation(
-            tuple=Tuple.from_plaintext(
-                object_id=self.object_id,
-                relation=relation,
-                grantee=grantee_hash,
-                issuer=self.owner_hash,
-                hasher=self.hasher,
-            ),
-            action=Action.GRANT,
-            hlc=self.clock.now(),
-        )
-        signed = operation.sign(self.owner_key)
-        return encode_cap(signed)
+        """Mint a signed GRANT operation on this share, base64url-encoded."""
+        return self.mint_grant(self.object_id, relation, grantee_hash)
+
+    def mint_command(self, cmd, grantee_hash):
+        """Mint an ``execute`` grant for a remote-execution command."""
+        return self.mint_grant(f"{CMD_OBJECT_PREFIX}:{cmd}", RELATION_EXECUTE, grantee_hash)
+
+    def mint_grant(self, object_id, relation, grantee_hash):
+        """Mint a signed GRANT operation on an arbitrary object."""
+        return self._issue(object_id, relation, grantee_hash, Action.GRANT)
 
     def revoke(self, relation, grantee_hash):
         """Mint a signed REVOKE operation, base64url-encoded."""
+        return self._issue(self.object_id, relation, grantee_hash, Action.REVOKE)
+
+    def _issue(self, object_id, relation, grantee_hash, action):
+        tuple_obj = Tuple.from_plaintext(
+            object_id=object_id,
+            relation=relation,
+            grantee=grantee_hash,
+            issuer=self.owner_hash,
+            hasher=self.hasher,
+        )
         operation = Operation(
-            tuple=Tuple.from_plaintext(
-                object_id=self.object_id,
-                relation=relation,
-                grantee=grantee_hash,
-                issuer=self.owner_hash,
-                hasher=self.hasher,
-            ),
-            action=Action.REVOKE,
+            tuple=tuple_obj,
+            action=action,
             hlc=self.clock.now(),
         )
         signed = operation.sign(self.owner_key)
@@ -166,21 +197,25 @@ class SharePolicy:
         self.state.apply(operation)
 
     def authorize(self, cmd, cap_value, sender_hash, share):
-        """Authorize *cmd* from *sender_hash* into *share*.
-
-        Raises :class:`AuthorizationError` when the command is share-scoped
-        but the cap token does not prove the required relation.
-        """
+        """Authorize a share-scoped *cmd* (convenience over authorize_object)."""
         relation = required_relation(cmd)
         if relation is None:
             return
+        self.authorize_object(share_object(share), relation, cap_value, sender_hash)
+
+    def authorize_object(self, object_id, relation, cap_value, sender_hash):
+        """Authorize *relation* on *object_id* for *sender_hash*.
+
+        Raises :class:`AuthorizationError` when the cap token does not
+        prove the grant.
+        """
         operation = decode_cap(cap_value)
         if operation.action is not Action.GRANT:
             raise AuthorizationError("cap token is not a GRANT operation")
         if not verify_operation(operation, self.keyring):
             raise AuthorizationError("cap token signature verification failed")
         self.state.apply(operation)
-        if not self.engine.evaluate(share_object(share), relation, sender_hash):
+        if not self.engine.evaluate(object_id, relation, sender_hash):
             raise AuthorizationError(
-                f"{sender_hash.hex()} lacks {relation} on {share_object(share)}"
+                f"{sender_hash.hex()} lacks {relation} on {object_id}"
             )

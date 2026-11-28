@@ -182,13 +182,16 @@ class Transport:
     # -- drain (us -> peer) ---------------------------------------------------
 
     def drain(self, link, timeout=30):
-        """Send eligible ``tx/`` jobs over an established link (§4.1).
+        """Send eligible ``tx/`` jobs addressed to this link's peer (§4.1).
 
         Jobs are scanned in spool order, skipping those above the link's
-        ``max_grade`` or ``max_bytes`` and purging expired ones. Returns
-        the list of job ids sent. Concurrent calls (daemon loop + RNS
-        callback thread) are coalesced: a drain already in progress wins
-        and the caller proceeds without sending.
+        ``max_grade`` or ``max_bytes``, purging expired ones, and — when
+        the remote's transport destination hash can be derived — skipping
+        jobs addressed to a different destination, so a node with several
+        links (sync peer + gateway) offers each job only where it belongs.
+        Returns the list of job ids sent. Concurrent calls (daemon loop +
+        RNS callback thread) are coalesced: a drain already in progress
+        wins and the caller proceeds without sending.
         """
         if not self._drain_lock.acquire(blocking=False):
             return []
@@ -197,10 +200,23 @@ class Transport:
         finally:
             self._drain_lock.release()
 
+    def _remote_destination_hash(self, link):
+        """The remote end's ``rrcp.transport`` destination hash, or None."""
+        remote = link.get_remote_identity() if link is not None else None
+        if remote is None:
+            return None
+        try:
+            return RNS.Destination.hash_from_name_and_identity("rrcp.transport", remote)
+        except Exception:  # pylint: disable=broad-except
+            return None
+
     def _drain_locked(self, link, timeout):
+        remote_hash = self._remote_destination_hash(link)
         self.spool.purge_expired(self._time())
         sent = []
         for envelope, path in self.spool.jobs("tx"):
+            if remote_hash is not None and envelope.fields["dst"] != remote_hash.hex():
+                continue
             if not is_eligible(envelope.grade, self.max_grade):
                 continue
             with open(path, "rb") as handle:

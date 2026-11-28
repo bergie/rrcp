@@ -11,7 +11,7 @@ import hashlib
 import os
 import time
 
-from .auth import AuthorizationError, required_relation
+from .auth import AuthorizationError, authorization_target
 from .envelope import EnvelopeError
 from .envelope import parse as parse_envelope
 
@@ -172,21 +172,26 @@ class Dispatcher:
         except ArgumentError:
             return "rejected", "malformed-args"
 
-        # 3. Dacar authorization (§5): share-scoped commands require a
-        # valid cap token for the exact relation the command needs, granted
-        # to the authenticated sender (link identity when the CLA provides
-        # one, else the envelope src).
-        if required_relation(cmd) is not None:
-            share = args.get("share")
-            if not share:
-                return "rejected", "malformed-args"
+        # 3. Dacar authorization (§5): every user command requires a valid
+        # cap token — sync verbs for the exact relation they need on the
+        # share, other commands an execute grant on rrcp:cmd:<cmd> —
+        # granted to the authenticated sender (link identity when the CLA
+        # provides one, else the envelope src).
+        try:
+            target = authorization_target(cmd, args)
+        except ValueError:
+            return "rejected", "malformed-args"
+        if target is not None:
+            object_id, relation = target
             if sender_hash is None:
                 try:
                     sender_hash = bytes.fromhex(envelope.fields["src"])
                 except ValueError:
                     return "rejected", "malformed-args"
             try:
-                self.policy.authorize(cmd, envelope.fields.get("cap", ""), sender_hash, share)
+                self.policy.authorize_object(
+                    object_id, relation, envelope.fields.get("cap", ""), sender_hash
+                )
             except AuthorizationError:
                 return "rejected", "cap-denied"
 
