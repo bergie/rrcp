@@ -2,6 +2,8 @@ import unittest
 
 from rrcp.commands.rss import (
     FetchError,
+    check_url_scheme,
+    default_fetch,
     note_markdown,
     parse_feed,
     slugify,
@@ -83,6 +85,25 @@ class NoteRenderingTests(unittest.TestCase):
         self.assertEqual(slugify("   "), "item")
         # non-ascii runs collapse to dashes, keeping the ascii fragments
         self.assertEqual(slugify("Käyttöä"), "k-ytt")
+
+    def test_url_scheme_allowlist(self):
+        # only plain HTTP(S) feeds are fetchable: the url arg is chosen by
+        # the requester and the gateway is internet-facing, so file://
+        # (local file read) and other schemes are refused before any I/O
+        self.assertIsNone(check_url_scheme("https://example.org/feed.xml"))
+        self.assertIsNone(check_url_scheme("HTTP://example.org/feed.xml"))
+        for url in (
+            "file:///etc/passwd",
+            "ftp://example.org/feed.xml",
+            "gopher://example.org/",
+            "example.org/feed.xml",
+        ):
+            with self.assertRaises(FetchError):
+                check_url_scheme(url)
+        # the production fetcher enforces the same rule before touching
+        # the network, so no local file is ever opened
+        with self.assertRaises(FetchError):
+            default_fetch("file:///etc/passwd")
 
 
 if __name__ == "__main__":

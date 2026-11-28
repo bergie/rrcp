@@ -43,9 +43,22 @@ FETCH_TIMEOUT_SECONDS = 20
 USER_AGENT = "rrcp-gateway/0.1 (+https://github.com/bergie/rrcp)"
 SEEN_STATE_LIMIT = 500
 
+#: Only web feeds are fetched. The gateway is internet-facing and the
+#: ``url`` arg is chosen by the requester, so ``file://`` (local file
+#: read), ``ftp://``, and everything else is refused; redirects that
+#: leave HTTP(S) are refused too.
+ALLOWED_SCHEMES = frozenset(("http", "https"))
+
 
 class FetchError(RuntimeError):
     """A feed could not be fetched or parsed."""
+
+
+def check_url_scheme(url):
+    """Raise :class:`FetchError` unless *url* is a plain HTTP(S) URL."""
+    scheme = urllib.request.urlsplit(url).scheme.lower()
+    if scheme not in ALLOWED_SCHEMES:
+        raise FetchError(f"unsupported URL scheme: {scheme or '(none)'}")
 
 
 def _local(tag):
@@ -141,10 +154,16 @@ def parse_feed(data, fetched_at=None):
 
 
 def default_fetch(url, timeout=FETCH_TIMEOUT_SECONDS):
-    """Fetch *url* over HTTP(S) and return the response body bytes."""
+    """Fetch *url* over HTTP(S) and return the response body bytes.
+
+    The scheme is checked before any I/O and again on the final URL, so
+    ``file://`` requests and out-of-scheme redirects are both refused.
+    """
+    check_url_scheme(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
+            check_url_scheme(response.geturl())
             return response.read()
     except (OSError, ValueError) as exc:
         raise FetchError(f"fetch failed for {url}: {exc}") from exc
@@ -232,6 +251,7 @@ def make_rss_fetch_handler(
         url = args.get("url")
         if not url:
             raise FetchError("missing url arg")
+        check_url_scheme(url)
         max_items = int(args.get("max_items", DEFAULT_MAX_ITEMS))
         feed_dir = feed_dir_name(args, url)
 
