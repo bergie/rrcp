@@ -17,10 +17,10 @@ T0 = 1795679000
 NOW = T0 + 1000
 
 
-def make_engine(name, node, now=NOW):
+def make_engine(name, node, now=NOW, persist_path=None):
     tmp = tempfile.TemporaryDirectory()
     index = SyncIndex(share="notes", root=tmp.name, node=node)
-    engine = SyncEngine(index, tmp.name, now=now)
+    engine = SyncEngine(index, tmp.name, now=now, persist_path=persist_path)
     return tmp, index, engine
 
 
@@ -275,6 +275,49 @@ def _apply_pull(source_engine, target_engine, path):
     """Simulate a sync-pull round trip between two engines."""
     delta = source_engine.build_pull_delta([path])
     target_engine.apply_delta(delta)
+
+
+class IndexPersistenceTests(unittest.TestCase):
+    def test_apply_delta_persists_and_restart_resumes(self):
+        base = tempfile.mkdtemp(prefix="rrcp-persist-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(base, ignore_errors=True))
+        index_path = os.path.join(base, "state", "sync-notes.ndb")
+        _, _, engine = make_engine("lilleoe", "alice", persist_path=index_path)
+        payload = _delta("kept.md", b"persisted", mtime=T0, ver={"bob": 1})
+        engine.apply_delta(payload)
+        self.assertTrue(os.path.exists(index_path))
+        # a fresh daemon (new engine + fresh index) resumes from §6.1 state
+        reloaded = SyncIndex.parse(open(index_path).read())
+        reloaded.node = "alice"
+        restarted = SyncEngine(reloaded, engine.root, now=NOW, persist_path=index_path)
+        self.assertIn("kept.md", restarted.index.entries)
+        self.assertEqual(restarted.index.entries["kept.md"].ver, {"bob": 1})
+        # the on-disk file matches the resumed entry, so the scanner does
+        # NOT re-version existing files after a restart
+        result = restarted.scan()
+        self.assertEqual(result.changed, [])
+
+    def test_scan_persists_new_files(self):
+        base = tempfile.mkdtemp(prefix="rrcp-persist2-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(base, ignore_errors=True))
+        index_path = os.path.join(base, "sync-notes.ndb")
+        _, index, engine = make_engine("lilleoe", "alice", persist_path=index_path)
+        doc = os.path.join(engine.root, "doc.md")
+        with open(doc, "wb") as handle:
+            handle.write(b"local edit")
+        os.utime(doc, (T0, T0))
+        engine.scan()
+        reloaded = SyncIndex.parse(open(index_path).read())
+        self.assertIn("doc.md", reloaded.entries)
+        self.assertEqual(reloaded.entries["doc.md"].ver, {"alice": 1})
+
+    def test_no_persist_path_keeps_engine_memory_only(self):
+        _, _, engine = make_engine("lilleoe", "alice")
+        self.assertIsNone(engine.persist_path)
+        engine.apply_delta(_delta("x.md", b"x", mtime=T0, ver={"b": 1}))
+        # nothing written outside the share (the staging dir is normal)
+        top_level = [name for name in os.listdir(engine.root) if name != ".rrcp-tmp"]
+        self.assertEqual(top_level, ["x.md"])
 
 
 def _delta(path, data, mtime, ver):

@@ -18,7 +18,7 @@ from rrcp import Dispatcher, SharePolicy, Spool
 from rrcp.auth import ShareAuthority
 from rrcp.cli import build_handlers
 from rrcp.sync.engine import SyncEngine
-from rrcp.sync.index import SyncIndex
+from rrcp.sync.index import FileEntry, SyncIndex
 
 SALT = bytes(range(32))
 T0 = 1795679000
@@ -38,7 +38,7 @@ def _owner():
     return key, pem, digest.finalize()[:16]
 
 
-def make_node(name, owner_key, owner_pem, owner_hash, identity_hash, peer_hash, seed_dir):
+def make_node(name, owner_key, owner_pem, owner_hash, identity_hash, seed_dir):
     """One wired node: spool + engine + dispatcher with reply enqueueing."""
     from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
@@ -53,7 +53,7 @@ def make_node(name, owner_key, owner_pem, owner_hash, identity_hash, peer_hash, 
     policy = SharePolicy(
         owner_hash, salt=SALT, owner_public_key=node_key.public_key().public_bytes_raw()
     )
-    handlers = build_handlers(engine, spool, authority, identity_hash, peer_hash, now=T0 + 60)
+    handlers = build_handlers(engine, spool, authority, identity_hash, now=T0 + 60)
     dispatcher = Dispatcher(spool, policy, handlers, now=T0 + 60)
     return spool, engine, dispatcher
 
@@ -73,10 +73,10 @@ class HandlerConvergenceTests(unittest.TestCase):
         alice_grants = ShareAuthority("notes", owner_key, owner_hash, salt=SALT)
 
         spool_a, engine_a, dispatcher_a = make_node(
-            "alice", owner_key, owner_pem, owner_hash, alice_hash, bob_hash, base
+            "alice", owner_key, owner_pem, owner_hash, alice_hash, base
         )
         spool_b, engine_b, dispatcher_b = make_node(
-            "bob", owner_key, owner_pem, owner_hash, bob_hash, alice_hash, base
+            "bob", owner_key, owner_pem, owner_hash, bob_hash, base
         )
 
         # alice edits a file
@@ -136,11 +136,77 @@ class HandlerConvergenceTests(unittest.TestCase):
         self.assertEqual(
             engine_b.index.entries["doc.md"].ver, engine_a.index.entries["doc.md"].ver
         )
-        # loop reached quiescence: no jobs left anywhere
+        # loop reached quiescence: no jobs left anywhere, and every reply
+        # job was addressed to the job that triggered it
         self.assertEqual(spool_a.jobs("tx"), [])
         self.assertEqual(spool_b.jobs("tx"), [])
         self.assertEqual(spool_a.jobs("rx"), [])
         self.assertEqual(spool_b.jobs("rx"), [])
+
+    def test_replies_address_the_triggering_job_sender(self):
+        owner_key, owner_pem, owner_hash = _owner()
+        alice_hash = _identity(1)
+        bob_hash = _identity(4)
+        base = tempfile.mkdtemp(prefix="rrcp-dst-")
+        self.addCleanup(
+            lambda: __import__("shutil").rmtree(base, ignore_errors=True)
+        )
+        spool_b, engine_b, _ = make_node(
+            "bob", owner_key, owner_pem, owner_hash, bob_hash, base
+        )
+        # a manifest from alice (bob constructed with no peer knowledge)
+        authority = ShareAuthority("notes", owner_key, owner_hash, salt=SALT)
+        from rrcp import Envelope
+        from rrcp.auth import RELATION_WRITE
+
+        manifest = Envelope(
+            {
+                "v": "1",
+                "id": "0000000c",
+                "grade": "A",
+                "src": alice_hash.hex(),
+                "dst": bob_hash.hex(),
+                "created": str(T0 + 60),
+                "ttl": "604800",
+                "cmd": "sync-manifest",
+                "args": "share=notes",
+                "cap": authority.mint(RELATION_WRITE, alice_hash),
+            },
+            engine_b.manifest_payload(),
+        )
+        handlers = build_handlers(
+            engine_b, spool_b, authority, bob_hash, now=T0 + 60
+        )
+        handlers["sync-manifest"](manifest, {"share": "notes"})
+        # bob has nothing new, but the ghost path alice announced would be
+        # unknown to bob only if announced; alice's manifest here is bob's
+        # own empty index, so no reply is queued — drive a pull instead
+        index_a_entry = FileEntry(
+            path="from-alice.md", sha256="3" * 64, mtime=T0, size=3, ver={"alice": 2}
+        )
+        manifest_alice = Envelope(
+            {
+                "v": "1",
+                "id": "0000000d",
+                "grade": "A",
+                "src": alice_hash.hex(),
+                "dst": bob_hash.hex(),
+                "created": str(T0 + 60),
+                "ttl": "604800",
+                "cmd": "sync-manifest",
+                "args": "share=notes",
+                "cap": authority.mint(RELATION_WRITE, alice_hash),
+            },
+            (index_a_entry.to_line() + "\n").encode(),
+        )
+        handlers["sync-manifest"](manifest_alice, {"share": "notes"})
+        jobs = spool_b.jobs("tx")
+        self.assertEqual(len(jobs), 1)
+        reply = jobs[0][0]
+        self.assertEqual(reply.cmd, "sync-pull")
+        # the reply is addressed to alice — the manifest's src — even
+        # though build_handlers was never told about alice
+        self.assertEqual(reply.fields["dst"], alice_hash.hex())
 
 
 if __name__ == "__main__":

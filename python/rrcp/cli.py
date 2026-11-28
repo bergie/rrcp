@@ -25,11 +25,14 @@ from .sync.index import SyncIndex
 DEFAULT_TTL = 604800  #: one week (§3.1)
 
 
-def build_handlers(engine, spool, authority, identity_hash, peer_hash, ttl=DEFAULT_TTL, now=None):
+def build_handlers(engine, spool, authority, identity_hash, ttl=DEFAULT_TTL, now=None):
     """Return the allowlisted §6.2 handlers wired to reply-job enqueueing.
 
-    *authority* must be able to mint caps for *identity_hash* (this
-    node's grants on the shared namespace); jobs address *peer_hash*.
+    Reply jobs (sync-pull, sync-delta answers) are addressed to the
+    *sender of the triggering job* (its envelope ``src``), so they work
+    over any inbound link regardless of whether this node has a
+    ``--peer`` configured for proactive pushes. Jobs carry caps minted
+    for *identity_hash* (this node's grants on the shared namespace).
     """
 
     def _time():
@@ -39,7 +42,7 @@ def build_handlers(engine, spool, authority, identity_hash, peer_hash, ttl=DEFAU
             return int(now())
         return int(now)
 
-    def enqueue(cmd, grade, payload, relation):
+    def enqueue(cmd, grade, payload, relation, dst_hash):
         created = _time()
         envelope = Envelope(
             {
@@ -47,7 +50,7 @@ def build_handlers(engine, spool, authority, identity_hash, peer_hash, ttl=DEFAU
                 "id": uuid.uuid4().hex[:8],
                 "grade": grade,
                 "src": identity_hash.hex(),
-                "dst": peer_hash.hex(),
+                "dst": dst_hash.hex(),
                 "created": str(created),
                 "ttl": str(ttl),
                 "cmd": cmd,
@@ -60,17 +63,24 @@ def build_handlers(engine, spool, authority, identity_hash, peer_hash, ttl=DEFAU
 
     def sync_manifest(envelope, args):
         decision = engine.receive_manifest(envelope.payload)
+        sender = bytes.fromhex(envelope.fields["src"])
         if decision.pull:
             pull_payload = ("\n".join(decision.pull) + "\n").encode()
-            enqueue("sync-pull", "A", pull_payload, RELATION_READ)
+            enqueue("sync-pull", "A", pull_payload, RELATION_READ, sender)
         if decision.delta:
-            enqueue("sync-delta", "G", decision.delta, RELATION_WRITE)
+            enqueue("sync-delta", "G", decision.delta, RELATION_WRITE, sender)
 
     def sync_pull(envelope, args):
         paths = [path for path in envelope.payload.decode("ascii").split("\n") if path]
         delta = engine.build_pull_delta(paths)
         if delta:
-            enqueue("sync-delta", "G", delta, RELATION_WRITE)
+            enqueue(
+                "sync-delta",
+                "G",
+                delta,
+                RELATION_WRITE,
+                bytes.fromhex(envelope.fields["src"]),
+            )
 
     def sync_delta(envelope, args):
         engine.apply_delta(envelope.payload)
@@ -108,14 +118,22 @@ def build_node(args):
     policy = SharePolicy(
         owner_hash, salt=salt, owner_public_key=owner_key.public_key().public_bytes_raw()
     )
-    index = SyncIndex(share=args.share, root=args.share_root, node=args.node)
-    engine = SyncEngine(index, args.share_root)
+    index_path = os.path.join(spool.root, "state", f"sync-{args.share}.ndb")
+    if os.path.exists(index_path):
+        with open(index_path) as handle:
+            index = SyncIndex.parse(handle.read())
+        # the persisted header records the saving node's name; this node's
+        # own counter key must be its own --node name
+        index.node = args.node
+    else:
+        index = SyncIndex(share=args.share, root=args.share_root, node=args.node)
+    engine = SyncEngine(index, args.share_root, persist_path=index_path)
     authority = ShareAuthority(args.share, owner_key, owner_hash, salt=salt)
     peer_hash = bytes.fromhex(args.peer) if args.peer else None
-    handlers = build_handlers(engine, spool, authority, identity.hash, peer_hash)
+    handlers = build_handlers(engine, spool, authority, identity.hash)
     dispatcher = Dispatcher(spool, policy, handlers)
     transport = Transport(identity, spool, dispatcher)
-    return spool, engine, dispatcher, transport, authority, identity
+    return spool, engine, dispatcher, transport, authority, identity, peer_hash
 
 
 def run_daemon(args):
@@ -126,8 +144,7 @@ def run_daemon(args):
     else:
         RNS.Reticulum()
 
-    spool, engine, dispatcher, transport, authority, identity = build_node(args)
-    peer_hash = bytes.fromhex(args.peer) if args.peer else None
+    spool, engine, dispatcher, transport, authority, identity, peer_hash = build_node(args)
     transport.announce()
     print(f"rrcpd: announcing {transport.destination_hash.hex()}", file=sys.stderr)
 
@@ -148,7 +165,7 @@ def run_daemon(args):
                 next_connect = now + 5
             if transport.links and now >= next_scan:
                 result = engine.scan()
-                if result.changed:
+                if result.changed and peer_hash:
                     payload = engine.build_push_delta(result.changed)
                     if payload:
                         _enqueue_delta(
@@ -171,6 +188,12 @@ def run_daemon(args):
                         engine.manifest_payload(),
                     )
                     spool.enqueue(manifest)
+                elif result.changed:
+                    print(
+                        "rrcpd: local changes pending but no --peer configured; "
+                        "run with --peer to push proactively",
+                        file=sys.stderr,
+                    )
                 next_scan = now + args.interval
             if transport.links:
                 transport.drain(transport.links[-1])

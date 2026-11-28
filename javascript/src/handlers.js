@@ -5,7 +5,9 @@
 // sync-delta replies and scan-changed pushes) into the local spool,
 // where the transport drains them over whichever link exists —
 // including the inbound link the peer opened — so a single link
-// carries the full bidirectional verb flow.
+// carries the full bidirectional verb flow. Reply jobs are addressed
+// to the *sender of the triggering job* (its envelope `src`), so they
+// work over any inbound link regardless of any configured peer.
 
 import { Envelope } from './envelope.js'
 import { RELATION_READ, RELATION_WRITE, ShareAuthority } from './auth.js'
@@ -14,18 +16,16 @@ import { RELATION_READ, RELATION_WRITE, ShareAuthority } from './auth.js'
 export const DEFAULT_TTL = 604800
 
 /**
- * Wire the allowlisted §6.2 handlers to reply-job enqueueing for one
- * one-hop peer.
+ * Wire the allowlisted §6.2 handlers to reply-job enqueueing.
  *
  * @param {import('./sync/engine.js').SyncEngine} engine
  * @param {import('./spool.js').Spool} spool
  * @param {ShareAuthority} authority must be able to mint caps for
  *        `identityHash` (this node's grants on the shared namespace)
  * @param {Uint8Array} identityHash this node's identity hash (envelope src)
- * @param {Uint8Array} peerHash destination the jobs address
  * @param {{ ttl?: number, now?: number|(() => number) }} [options]
  */
-export function buildHandlers(engine, spool, authority, identityHash, peerHash, options = {}) {
+export function buildHandlers(engine, spool, authority, identityHash, options = {}) {
   const ttl = options.ttl ?? DEFAULT_TTL
 
   /** @returns {number} */
@@ -41,9 +41,10 @@ export function buildHandlers(engine, spool, authority, identityHash, peerHash, 
    * @param {string} grade
    * @param {Uint8Array} payload
    * @param {string} relation
+   * @param {Uint8Array} dstHash
    * @returns {Promise<void>}
    */
-  async function enqueue(cmd, grade, payload, relation) {
+  async function enqueue(cmd, grade, payload, relation, dstHash) {
     const created = time()
     const envelope = new Envelope(
       {
@@ -51,7 +52,7 @@ export function buildHandlers(engine, spool, authority, identityHash, peerHash, 
         id: randomId(),
         grade,
         src: bytesToHex(identityHash),
-        dst: bytesToHex(peerHash),
+        dst: bytesToHex(dstHash),
         created: String(created),
         ttl: String(ttl),
         cmd,
@@ -70,12 +71,13 @@ export function buildHandlers(engine, spool, authority, identityHash, peerHash, 
      */
     'sync-manifest': async (envelope, _args) => {
       const decision = await engine.receiveManifest(envelope.payload)
+      const sender = hexToBytes(envelope.fields.src)
       if (decision.pull.length) {
         const pullPayload = new TextEncoder().encode(decision.pull.join('\n') + '\n')
-        await enqueue('sync-pull', 'A', pullPayload, RELATION_READ)
+        await enqueue('sync-pull', 'A', pullPayload, RELATION_READ, sender)
       }
       if (decision.delta.length) {
-        await enqueue('sync-delta', 'G', decision.delta, RELATION_WRITE)
+        await enqueue('sync-delta', 'G', decision.delta, RELATION_WRITE, sender)
       }
     },
 
@@ -90,7 +92,13 @@ export function buildHandlers(engine, spool, authority, identityHash, peerHash, 
         .filter((path) => path)
       const delta = await engine.buildPullDelta(paths)
       if (delta.length) {
-        await enqueue('sync-delta', 'G', delta, RELATION_WRITE)
+        await enqueue(
+          'sync-delta',
+          'G',
+          delta,
+          RELATION_WRITE,
+          hexToBytes(envelope.fields.src),
+        )
       }
     },
 
@@ -107,6 +115,18 @@ export function buildHandlers(engine, spool, authority, identityHash, peerHash, 
 /** @returns {string} */
 function randomId() {
   return globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 8)
+}
+
+/**
+ * @param {string} hex
+ * @returns {Uint8Array}
+ */
+function hexToBytes(hex) {
+  const bytes = new Uint8Array(hex.length / 2)
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  }
+  return bytes
 }
 
 /**

@@ -76,11 +76,14 @@ class ApplyResult:
 class SyncEngine:
     """Local sync state machine for one share."""
 
-    def __init__(self, index, root, now=None):
+    def __init__(self, index, root, now=None, persist_path=None):
         self.index = index
         self.root = root
         self.scanner = ShareScanner(index, root, now=now)
         self._now = now
+        #: When set, the index is atomically re-written here after every
+        #: mutating pass (scan, apply), so restarts resume from §6.1 state.
+        self.persist_path = persist_path
 
     def _time(self):
         if self._now is None:
@@ -91,7 +94,22 @@ class SyncEngine:
 
     def scan(self):
         """Run the share scanner and return its :class:`ScanResult`."""
-        return self.scanner.scan()
+        result = self.scanner.scan()
+        if result.changed:
+            self._persist()
+        return result
+
+    def _persist(self):
+        """Atomically write the index to ``persist_path``, when configured."""
+        if self.persist_path is None:
+            return
+        directory = os.path.dirname(self.persist_path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        staging = self.persist_path + ".tmp"
+        with open(staging, "w") as handle:
+            handle.write(self.index.serialize())
+        os.replace(staging, self.persist_path)
 
     # -- sync-manifest (verb 1) ---------------------------------------------
 
@@ -188,6 +206,9 @@ class SyncEngine:
                 self._apply_file(event, result)
             else:
                 self._apply_deletion(event, result)
+        if result.written or result.deleted or result.conflicts:
+            self._persist()
+        return result
         return result
 
     def _apply_file(self, event, result):

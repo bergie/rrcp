@@ -55,10 +55,9 @@ function bytesToHex(bytes) {
  * @param {Identity} ownerIdentity
  * @param {Uint8Array} ownerHash
  * @param {Uint8Array} identityHash
- * @param {Uint8Array} peerHash
  * @param {string} base
  */
-async function makeNode(name, ownerIdentity, ownerHash, identityHash, peerHash, base) {
+async function makeNode(name, ownerIdentity, ownerHash, identityHash, base) {
   const spool = new Spool(join(base, `spool-${name}`), nodeFs)
   const shareRoot = join(base, `share-${name}`)
   await mkdir(shareRoot, { recursive: true })
@@ -67,7 +66,7 @@ async function makeNode(name, ownerIdentity, ownerHash, identityHash, peerHash, 
   // the owner key here represents the grants issued to THIS node
   const authority = new ShareAuthority('notes', ownerIdentity, ownerHash, SALT, hlcClock())
   const policy = new SharePolicy(ownerHash, SALT, await ownerIdentity.getPublicKey())
-  const handlers = buildHandlers(engine, spool, authority, identityHash, peerHash, { now: NOW })
+  const handlers = buildHandlers(engine, spool, authority, identityHash, { now: NOW })
   const dispatcher = new Dispatcher(spool, policy, handlers, NOW)
   return { spool, index, engine, dispatcher }
 }
@@ -83,8 +82,8 @@ test('bidirectional handler loop converges and reaches quiescence', async () => 
   const cleanup = () => rm(base, { recursive: true, force: true })
 
   try {
-    const alice = await makeNode('alice', ownerIdentity, ownerHash, aliceHash, bobHash, base)
-    const bob = await makeNode('bob', ownerIdentity, ownerHash, bobHash, aliceHash, base)
+    const alice = await makeNode('alice', ownerIdentity, ownerHash, aliceHash, base)
+    const bob = await makeNode('bob', ownerIdentity, ownerHash, bobHash, base)
 
     // alice edits a file
     const doc = join(alice.engine.root, 'doc.md')
@@ -158,13 +157,13 @@ test('daemon-issued reply jobs carry the correct cap relations', async () => {
   const base = await mkdtemp(join(tmpdir(), 'rrcp-loop2-'))
   const cleanup = () => rm(base, { recursive: true, force: true })
   try {
-    const alice = await makeNode('alice', ownerIdentity, ownerHash, aliceHash, bobHash, base)
+    const alice = await makeNode('alice', ownerIdentity, ownerHash, aliceHash, base)
     // pull request and delta push both mint WRITE... pull mints READ:
     const authority = new ShareAuthority('notes', ownerIdentity, ownerHash, SALT, hlcClock())
     await writeFile(join(alice.engine.root, 'a.md'), Buffer.from('alpha'))
     await alice.engine.scan()
     const delta = await alice.engine.buildPushDelta([alice.index.entries['a.md']])
-    const handlers = buildHandlers(alice.engine, alice.spool, authority, aliceHash, bobHash, {
+    const handlers = buildHandlers(alice.engine, alice.spool, authority, aliceHash, {
       now: NOW,
     })
     const manifest = new Envelope(
