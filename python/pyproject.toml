@@ -41,5 +41,5 @@ rrcp-provision = "rrcp.provision:main"
 [project.urls]
 Specification = "https://github.com/bergie/rrcp/blob/main/SPEC.md"
 
-[tool.setuptools]
-packages = ["rrcp"]
+[tool.setuptools.packages.find]
+include = ["rrcp*"]
