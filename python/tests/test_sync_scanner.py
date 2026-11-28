@@ -98,6 +98,19 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(result.skipped, ["big.md"])
         self.assertEqual(list(self.index.entries), ["ok.md"])
 
+    def test_symlinks_are_never_versioned(self):
+        # §8: a symlinked file would leak its target into the manifest
+        outside = os.path.join(self._tmp.name, "..", "outside-target.md")
+        with open(outside, "wb") as handle:
+            handle.write(b"secret")
+        self.addCleanup(os.remove, outside)
+        os.symlink(outside, os.path.join(self.root, "leak.md"))
+        self._write("normal.md", b"normal")
+        result = self.scanner.scan()
+        self.assertNotIn("leak.md", self.index.entries)
+        self.assertIn("normal.md", self.index.entries)
+        self.assertEqual([entry.path for entry in result.changed], ["normal.md"])
+
     def test_is_ignored_matches_basename_and_relpath(self):
         self.assertTrue(is_ignored("x.tmp", ("*.tmp",)))
         self.assertTrue(is_ignored("sub/y.tmp", ("*.tmp",)))

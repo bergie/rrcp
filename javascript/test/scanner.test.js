@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -140,4 +147,28 @@ test("isIgnored matches basename and relpath", () => {
   assert.equal(isIgnored("notes.md", ["*.tmp"]), false);
   assert.equal(isIgnored(".syncthing.backup.tmp", []), true);
   assert.equal(isIgnored("normal.md", []), false);
+});
+
+test("symlinks are never versioned", async () => {
+  // §8: a symlinked file would leak its target into the manifest
+  const node = await makeNode();
+  try {
+    const outside = join(node.base, "..", "outside-target-scanner.md");
+    await writeFile(outside, "secret");
+    node.cleanup = async () => {
+      await rm(node.base, { recursive: true, force: true });
+      await rm(outside, { force: true });
+    };
+    await symlink(outside, join(node.base, "leak.md"));
+    await write(node, "normal.md", Buffer.from("normal"));
+    const result = await node.scanner.scan();
+    assert.ok(!node.index.entries["leak.md"]);
+    assert.ok(node.index.entries["normal.md"]);
+    assert.deepEqual(
+      result.changed.map((entry) => entry.path),
+      ["normal.md"],
+    );
+  } finally {
+    await node.cleanup();
+  }
 });

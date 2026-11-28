@@ -13,7 +13,7 @@
 
 import { dirnamePath, joinPath, splitExt } from "../paths.js";
 import { sha256Hex } from "../sha256.js";
-import { DeltaReader, DeltaWriter, validateRelPath } from "./delta.js";
+import { DeltaError, DeltaReader, DeltaWriter, validateRelPath } from "./delta.js";
 import { compareVectors, EMPTY_SHA256, FileEntry, Verdict } from "./index.js";
 import { ShareScanner } from "./scanner.js";
 
@@ -326,6 +326,7 @@ export class SyncEngine {
       return;
     }
     const full = joinPath(this.root, path);
+    await this._ensureParentWithinRoot(full);
     try {
       await this.fs.unlink(full);
     } catch {
@@ -343,6 +344,7 @@ export class SyncEngine {
    * @returns {Promise<string>}
    */
   async _preserveLoser(full, path) {
+    await this._ensureParentWithinRoot(full);
     const preserved = conflictName(path, this.index.node, this._time());
     const preservedFull = joinPath(this.root, preserved);
     const dir = dirnamePath(preservedFull);
@@ -352,12 +354,59 @@ export class SyncEngine {
   }
 
   /**
+   * §8 symlink containment: a write target's parent chain must resolve
+   * inside the share root. A symlinked directory component (e.g.
+   * `root/link -> /elsewhere`) would otherwise let an inbound delta
+   * write — or a tombstone delete — anywhere on the host. The final
+   * component is safe: rename()/unlink() operate on the link itself,
+   * never through it. No-op on adapters without realpath (browser
+   * storages cannot express symlinks).
+   *
+   * @param {string} full
+   * @returns {Promise<void>}
+   */
+  async _ensureParentWithinRoot(full) {
+    if (!this.fs.realpath) return;
+    let root;
+    try {
+      root = await this.fs.realpath(this.root);
+    } catch {
+      return; // root itself unresolvable: nothing to compare against
+    }
+    // resolve the deepest existing ancestor of the target's parent (the
+    // full parent chain may not exist yet); the remaining components are
+    // attacker-validated names (no "..", no separators) appended lexically
+    let current = dirnamePath(full) || this.root;
+    let suffix = "";
+    for (;;) {
+      try {
+        var real = await this.fs.realpath(current);
+        break;
+      } catch {
+        const parent = dirnamePath(current);
+        if (!parent) throw new DeltaError(`unresolvable share path: ${full}`);
+        suffix = `/${current.slice(parent.length + 1)}${suffix}`;
+        current = parent;
+      }
+    }
+    const realParent = suffix ? `${real}${suffix}` : real;
+    const inside =
+      realParent === root ||
+      realParent.startsWith(`${root}/`) ||
+      realParent.startsWith(`${root}\\`);
+    if (!inside) {
+      throw new DeltaError(`share path escapes the share root: ${full}`);
+    }
+  }
+
+  /**
    * Stage to `<root>/.rrcp-tmp/<id>` then rename() (§6.1).
    *
    * @param {string} full
    * @param {Uint8Array} data
    */
   async _atomicWrite(full, data) {
+    await this._ensureParentWithinRoot(full);
     const directory = dirnamePath(full);
     if (directory) await this.fs.mkdir(directory, { recursive: true });
     const stagingDir = joinPath(this.root, STAGING_DIR);

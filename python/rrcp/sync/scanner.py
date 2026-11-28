@@ -88,6 +88,11 @@ class ShareScanner:
                 if is_ignored(rel, self.index.ignore):
                     continue
                 full = os.path.join(dirpath, filename)
+                if os.path.islink(full):
+                    # §8: a symlinked file would be read (and its target
+                    # exfiltrated into the manifest) or replaced on write;
+                    # never version symlinks
+                    continue
                 size = os.path.getsize(full)
                 if size > self.index.max_file_bytes:
                     skipped.append(rel)

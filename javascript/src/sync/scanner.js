@@ -137,6 +137,12 @@ export class ShareScanner {
         continue;
       }
       if (isIgnored(rel, this.index.ignore)) continue;
+      if (this.fs.lstat) {
+        // §8: a symlinked file would be read (and its target exfiltrated
+        // into the manifest) or replaced on write; never version symlinks
+        const links = await this.fs.lstat(full).catch(() => null);
+        if (links?.isSymbolicLink?.()) continue;
+      }
       if (stats.size > this.index.maxFileBytes) {
         skipped.push(rel);
         continue;

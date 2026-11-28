@@ -23,6 +23,13 @@
  * @property {(path: string) => Promise<void>} unlink
  * @property {(from: string, to: string) => Promise<void>} rename
  * @property {(path: string) => Promise<void>} [sync]
+ * @property {(path: string) => Promise<import('node:fs').Stats>} [lstat]
+ *        like `stat` but never following symlinks; used to exclude
+ *        symlinks from share scans (§8). Optional — adapters whose
+ *        storage cannot express symlinks (OPFS, in-memory) omit it.
+ * @property {(path: string) => Promise<string>} [realpath]
+ *        resolve a path's symlinks; used to keep write/delete targets
+ *        inside the share root (§8). Optional for the same reason.
  */
 
 import * as fsPromises from "node:fs/promises";
@@ -64,5 +71,11 @@ export const nodeFs = {
     } finally {
       await handle.close();
     }
+  },
+  async lstat(path) {
+    return fsPromises.lstat(path);
+  },
+  async realpath(path) {
+    return fsPromises.realpath(path);
   },
 };

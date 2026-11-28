@@ -36,6 +36,10 @@
 ### Fixed
 
 - Delta `mtime` header values are validated as unsigned integers before parsing (both implementations). Previously a malformed value raised a bare `ValueError` mid-stream in Python, and in JavaScript became a `NaN` that flowed into the share index and corrupted the persisted `state/sync-<share>.ndb` (the daemon would then refuse to boot on the malformed index).
+
+### Security
+
+- §8 symlink containment (both implementations): share scanners never version symlinked files (previously a symlink's target would be read and exfiltrated into outbound manifests), and delta application verifies that every write/delete target's parent chain resolves inside the share root before touching the filesystem — a symlinked directory component no longer lets an inbound delta write or delete anywhere on the host. The JS filesystem adapter contract gains optional `lstat` and `realpath` methods (Node adapter implements both; browser storages without symlinks omit them).
 - §6.2 reply jobs are addressed to the triggering job's sender (envelope `src`) instead of a daemon-captured `--peer`, so a node that only receives inbound links can still answer manifests and pulls; discovered in live two-node `rrcpd` runs where reply enqueueing crashed or failed with no `--peer` configured.
 - `rrcpd` persists the §6.1 share index to `state/sync-<share>.ndb` and reloads it on boot, so restarts no longer re-version existing on-disk files as fresh local edits.
 - §5 replay markers hash the full serialized envelope instead of the payload only; payload-only markers permanently swallowed periodic identical sync-manifests (observed live), so one-sided peer edits were never discovered. Byte-identical retransmissions still dedup; `rrcpd` also now emits a manifest every scan interval with `base_seq`/`new_seq` args (per the SPEC.md §3.1 example), bumping and persisting the share `seq`.

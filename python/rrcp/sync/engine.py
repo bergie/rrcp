@@ -25,7 +25,7 @@ import os
 import time
 import uuid
 
-from .delta import DeltaReader, DeltaWriter, validate_rel_path
+from .delta import DeltaError, DeltaReader, DeltaWriter, validate_rel_path
 from .index import EMPTY_SHA256, FileEntry, Verdict, compare_vectors
 from .scanner import ShareScanner, hash_file
 
@@ -263,6 +263,7 @@ class SyncEngine:
             result.rejected.append(path)
             return
         full = os.path.join(self.root, path.replace("/", os.sep))
+        self._ensure_parent_within_root(full)
         if os.path.exists(full):
             os.remove(full)
         self.index.entries[path] = _tombstone(path, event, incoming_ver)
@@ -270,14 +271,32 @@ class SyncEngine:
 
     def _preserve_loser(self, full, path):
         """Preserve the local losing file under a conflict name (§6.2)."""
+        self._ensure_parent_within_root(full)
         preserved = conflict_name(path, self.index.node, self._time())
         preserved_full = os.path.join(self.root, preserved.replace("/", os.sep))
         os.makedirs(os.path.dirname(preserved_full) or self.root, exist_ok=True)
         os.replace(full, preserved_full)
         return preserved
 
+    def _ensure_parent_within_root(self, full):
+        """§8 symlink containment: a write target's parent chain must
+        resolve inside the share root.
+
+        A symlinked directory component (e.g. ``root/link -> /elsewhere``)
+        would otherwise let an inbound delta write — or a tombstone
+        delete — anywhere on the host. The final component is safe:
+        ``rename()``/``remove()`` operate on the link itself, never
+        through it.
+        """
+        root = os.path.realpath(self.root)
+        parent = os.path.dirname(full) or self.root
+        real = os.path.realpath(parent)
+        if real != root and not real.startswith(root + os.sep):
+            raise DeltaError(f"share path escapes the share root: {full!r}")
+
     def _atomic_write(self, full, data):
         """Stage to ``<root>/.rrcp-tmp/<id>`` then rename() (§6.1)."""
+        self._ensure_parent_within_root(full)
         directory = os.path.dirname(full) or self.root
         os.makedirs(directory, exist_ok=True)
         staging_dir = os.path.join(self.root, STAGING_DIR)

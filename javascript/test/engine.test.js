@@ -3,7 +3,9 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -11,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { nodeFs } from "../src/fs/node.js";
-import { DeltaWriter } from "../src/sync/delta.js";
+import { DeltaError, DeltaWriter } from "../src/sync/delta.js";
 import {
   buildManifest,
   conflictName,
@@ -331,5 +333,63 @@ test("two-engine convergence: manifest, pull, conflict round trip", async () => 
   } finally {
     await alice.cleanup();
     await bob.cleanup();
+  }
+});
+
+test("delta writes through symlinked directories are rejected", async () => {
+  // §8 symlink containment: an inbound delta must not write through a
+  // symlinked directory component to anywhere outside the root
+  const node = await makeEngine("alice");
+  try {
+    const outside = join(node.base, "..", `escape-${node.index.node}`);
+    await mkdir(outside, { recursive: true });
+    node.cleanup = async () => {
+      await rm(node.base, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true });
+    };
+    await symlink(outside, join(node.engine.root, "link"));
+    const payload = deltaBytes("link/evil.md", Buffer.from("pwned"), T0, {
+      bob: 1,
+    });
+    await assert.rejects(
+      () => node.engine.applyDelta(payload),
+      DeltaError,
+    );
+    assert.deepEqual(await readdir(outside), []);
+    assert.ok(!node.index.entries["link/evil.md"]);
+  } finally {
+    await node.cleanup();
+  }
+});
+
+test("tombstone deletions through symlinked directories are rejected", async () => {
+  const node = await makeEngine("alice");
+  try {
+    const outside = join(node.base, "..", `escape-del-${node.index.node}`);
+    await mkdir(outside, { recursive: true });
+    node.cleanup = async () => {
+      await rm(node.base, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true });
+    };
+    await writeFile(join(outside, "victim.md"), "outside data");
+    await symlink(outside, join(node.engine.root, "link"));
+    // a stale entry pretends the victim was once synced under link/
+    node.index.bumpEntry("link/victim.md", {
+      sha256: "2".repeat(64),
+      mtime: T0,
+      size: 12,
+    });
+    const tomb = new DeltaWriter();
+    tomb.addDeletion("link/victim.md", {
+      mtime: T0,
+      ver: { alice: 1, bob: 9 },
+    });
+    await assert.rejects(
+      () => node.engine.applyDelta(tomb.getvalue()),
+      DeltaError,
+    );
+    await readFile(join(outside, "victim.md")); // still there
+  } finally {
+    await node.cleanup();
   }
 });

@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from rrcp.sync.delta import DeltaWriter
+from rrcp.sync.delta import DeltaError, DeltaWriter
 from rrcp.sync.engine import (
     ApplyResult,
     ManifestDecision,
@@ -236,6 +236,34 @@ class ApplyDeltaTests(unittest.TestCase):
         result = engine.apply_delta(tomb.getvalue())
         self.assertEqual(result.deleted, ["never-had.md"])
         self.assertTrue(index.entries["never-had.md"].deleted)
+
+    def test_write_through_symlinked_directory_rejected(self):
+        # §8 symlink containment: an inbound delta must not write through
+        # a symlinked directory component to anywhere outside the root
+        _, index, engine = make_engine("lilleoe", "alice")
+        outside = tempfile.mkdtemp(prefix="rrcp-escape-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(outside, ignore_errors=True))
+        os.symlink(outside, os.path.join(engine.root, "link"))
+        payload = _delta("link/evil.md", b"pwned", mtime=T0, ver={"bob": 1})
+        with self.assertRaises(DeltaError):
+            engine.apply_delta(payload)
+        self.assertEqual(os.listdir(outside), [])
+        self.assertNotIn("link/evil.md", index.entries)
+
+    def test_deletion_through_symlinked_directory_rejected(self):
+        _, index, engine = make_engine("lilleoe", "alice")
+        outside = tempfile.mkdtemp(prefix="rrcp-escape-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(outside, ignore_errors=True))
+        with open(os.path.join(outside, "victim.md"), "wb") as handle:
+            handle.write(b"outside data")
+        os.symlink(outside, os.path.join(engine.root, "link"))
+        # a stale entry pretends the victim was once synced under link/
+        index.bump_entry("link/victim.md", sha256="2" * 64, mtime=T0, size=12)
+        tomb = DeltaWriter()
+        tomb.add_deletion("link/victim.md", mtime=T0, ver={"alice": 1, "bob": 9})
+        with self.assertRaises(DeltaError):
+            engine.apply_delta(tomb.getvalue())
+        self.assertTrue(os.path.exists(os.path.join(outside, "victim.md")))
 
 
 class EndToEndConvergenceTests(unittest.TestCase):
