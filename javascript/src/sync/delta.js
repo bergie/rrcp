@@ -206,6 +206,9 @@ export class DeltaReader {
       }
     }
     validateRelPath(fields.path);
+    if (!/^[0-9]+$/.test(fields.mtime)) {
+      throw new DeltaError(`malformed mtime for ${JSON.stringify(fields.path)}`);
+    }
     const data = this._payload.subarray(this._cursor, this._cursor + length);
     if (data.length !== length) {
       throw new DeltaError(
@@ -240,6 +243,9 @@ export class DeltaReader {
       }
     }
     validateRelPath(fields.path);
+    if (!/^[0-9]+$/.test(fields.mtime)) {
+      throw new DeltaError(`malformed mtime for ${JSON.stringify(fields.path)}`);
+    }
     return {
       type: "deletion",
       path: fields.path,

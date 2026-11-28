@@ -22,6 +22,7 @@ round-trip exactly.
 
 import hashlib
 import io
+import re
 
 from .fields import format_fields, tokenize
 from .index import format_ver, parse_ver
@@ -30,6 +31,8 @@ FILE_DIRECTIVE = "rncp-file"
 DEL_DIRECTIVE = "rncp-del"
 
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+
+_UINT_RE = re.compile(r"^[0-9]+$")
 
 
 class DeltaError(ValueError):
@@ -152,6 +155,8 @@ class DeltaReader:
             if key not in fields:
                 raise DeltaError(f"{FILE_DIRECTIVE} header missing {key}")
         validate_rel_path(fields["path"])
+        if not _UINT_RE.match(fields["mtime"]):
+            raise DeltaError(f"malformed mtime for {fields['path']!r}")
         data = self._stream.read(length)
         if len(data) != length:
             raise DeltaError(f"truncated delta payload for {fields['path']!r}")
@@ -172,6 +177,8 @@ class DeltaReader:
             if key not in fields:
                 raise DeltaError(f"{DEL_DIRECTIVE} header missing {key}")
         validate_rel_path(fields["path"])
+        if not _UINT_RE.match(fields["mtime"]):
+            raise DeltaError(f"malformed mtime for {fields['path']!r}")
         return {
             "type": "deletion",
             "path": fields["path"],

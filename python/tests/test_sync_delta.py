@@ -113,6 +113,19 @@ class DeltaReaderTests(unittest.TestCase):
         with self.assertRaises(DeltaError):
             list(iter_delta(b"#! rncp-del path=x.md ver=a:1\n"))
 
+    def test_malformed_mtime_rejected(self):
+        # a non-numeric mtime must be a clean DeltaError, not a bare
+        # ValueError mid-stream — and never a NaN that would corrupt the
+        # persisted share index on the JS side
+        import hashlib
+
+        digest = hashlib.sha256(b"x").hexdigest()
+        header = b"#! rncp-file 1 path=x.md sha256=" + digest.encode() + b" mtime=-1 ver=a:1\n"
+        with self.assertRaises(DeltaError):
+            list(iter_delta(header + b"x"))
+        with self.assertRaises(DeltaError):
+            list(iter_delta(b"#! rncp-del path=x.md mtime=1.5 ver=a:1\n"))
+
     def test_duplicate_field_rejected(self):
         header = b"#! rncp-file 5 path=x.md path=y.md sha256=" + b"0" * 64 + b" mtime=0 ver=a:1\n"
         with self.assertRaises(DeltaError):

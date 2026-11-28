@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "../src/index.js";
+import { sha256Hex } from "../src/sha256.js";
 import {
   buildDelta,
   DeltaError,
@@ -228,4 +229,21 @@ test("parity: FileEntry rejects traversal and backslash share paths", () => {
   // quoted round-trip still works for quote-containing names
   const entry = new FileEntry('weird "quoted".md', digest, 1, 1, { a: 1 });
   assert.equal(FileEntry.fromLine(entry.toLine()).path, entry.path);
+});
+
+test("parity: malformed delta mtime values are rejected cleanly", async () => {
+  // a non-numeric mtime must be a clean DeltaError, not a NaN that
+  // would later corrupt the persisted share index
+  const digest = sha256Hex(new Uint8Array([1]));
+  const fileHeader =
+    `#! rncp-file 1 path=x.md sha256=${digest} mtime=-1 ver=a:1\n`;
+  assert.throws(
+    () => [...iterDelta(new TextEncoder().encode(fileHeader + "x"))],
+    DeltaError,
+  );
+  assert.throws(
+    () =>
+      [...iterDelta(new TextEncoder().encode("#! rncp-del path=x.md mtime=1.5 ver=a:1\n"))],
+    DeltaError,
+  );
 });
