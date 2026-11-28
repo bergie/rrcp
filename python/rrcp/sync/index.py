@@ -22,6 +22,8 @@ propagate deletions reliably before garbage collection.
 import hashlib
 import re
 
+from .fields import format_fields, quote_value, tokenize
+
 DELETION_HORIZON_SECONDS = 3628800  #: 42 days (SPEC.md §6.1)
 
 #: Tombstones carry the empty-string digest: the file content is gone, but
@@ -102,12 +104,10 @@ class FileEntry:
 
     @classmethod
     def from_line(cls, line):
-        fields = {}
-        for token in line.split(" "):
-            key, sep, value = token.partition("=")
-            if not sep or not key or key in fields:
-                raise ShareIndexError(f"malformed index entry: {line!r}")
-            fields[key] = value
+        try:
+            fields = dict(tokenize(line))
+        except ValueError as exc:
+            raise ShareIndexError(str(exc)) from exc
         for key in _ENTRY_FIELDS:
             if key not in fields:
                 raise ShareIndexError(f"index entry missing {key}: {line!r}")
@@ -125,14 +125,14 @@ class FileEntry:
         )
 
     def to_line(self):
-        return " ".join(
+        return format_fields(
             (
-                f"path={self.path}",
-                f"sha256={self.sha256}",
-                f"mtime={self.mtime}",
-                f"size={self.size}",
-                f"ver={format_ver(self.ver)}",
-                f"deleted={1 if self.deleted else 0}",
+                ("path", self.path),
+                ("sha256", self.sha256),
+                ("mtime", self.mtime),
+                ("size", self.size),
+                ("ver", format_ver(self.ver)),
+                ("deleted", 1 if self.deleted else 0),
             )
         )
 

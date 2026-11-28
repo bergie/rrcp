@@ -11,6 +11,7 @@
 // over any chunked source.
 
 import { sha256Hex } from '../sha256.js'
+import { formatFields, tokenize } from './fields.js'
 import { formatVer, parseVer } from './index.js'
 
 export const FILE_DIRECTIVE = 'rncp-file'
@@ -20,16 +21,25 @@ export const DEL_DIRECTIVE = 'rncp-del'
 export class DeltaError extends Error {}
 
 /**
- * Enforce the §8 path traversal guard for share-relative paths.
+ * Enforce the §8 path traversal guard for share-relative paths. Spaces
+ * and non-ASCII characters are legal (quoted/UTF-8 on the wire);
+ * absolute paths, traversal segments, empty segments, and line-framing
+ * characters are not.
  *
  * @param {string} path
  */
 export function validateRelPath(path) {
-  if (!path || path.startsWith('/') || path.split('/').some((part) => part === '' || part === '.' || part === '..')) {
+  if (
+    !path ||
+    path.startsWith('/') ||
+    path.split('/').some((part) => part === '' || part === '.' || part === '..')
+  ) {
     throw new DeltaError(`unsafe share path: ${JSON.stringify(path)}`)
   }
-  if (/\s/.test(path)) {
-    throw new DeltaError(`share paths must not contain whitespace: ${JSON.stringify(path)}`)
+  if (/[\n\r\x00]/.test(path)) {
+    throw new DeltaError(
+      `share paths must not contain framing characters: ${JSON.stringify(path)}`,
+    )
   }
 }
 
@@ -53,13 +63,17 @@ function parseHeader(text) {
 function parseKv(tokens, line) {
   /** @type {Record<string, string>} */
   const fields = {}
-  for (const token of tokens) {
-    const eq = token.indexOf('=')
-    const key = token.slice(0, eq)
-    if (eq <= 0 || !key || key in fields) {
-      throw new DeltaError(`malformed delta header field: ${JSON.stringify(token)}`)
+  let pairs
+  try {
+    pairs = tokenize(tokens.join(' '))
+  } catch (error) {
+    throw new DeltaError(String(error.message || error))
+  }
+  for (const [key, value] of pairs) {
+    if (key in fields) {
+      throw new DeltaError(`malformed delta header field: duplicate ${JSON.stringify(key)}`)
     }
-    fields[key] = token.slice(eq + 1)
+    fields[key] = value
   }
   return fields
 }
@@ -67,16 +81,7 @@ function parseKv(tokens, line) {
 const ENCODER = new TextEncoder()
 const DECODER = new TextDecoder('utf-8')
 
-/**
- * @param {Uint8Array} bytes
- * @returns {string}
- */
-function decodeAscii(bytes) {
-  for (const byte of bytes) {
-    if (byte > 0x7f) throw new DeltaError('delta headers must be ASCII')
-  }
-  return DECODER.decode(bytes)
-}
+
 
 /** Builds a sync-delta stream with exact byte framing. */
 export class DeltaWriter {
@@ -96,9 +101,13 @@ export class DeltaWriter {
     validateRelPath(path)
     const bytes = data instanceof Uint8Array ? data : ENCODER.encode(String(data))
     const digest = sha256 || sha256Hex(bytes)
-    const header =
-      `#! ${FILE_DIRECTIVE} ${bytes.length} path=${path} sha256=${digest} ` +
-      `mtime=${Math.trunc(mtime)} ver=${formatVer(ver)}\n`
+    const body = formatFields([
+      ['path', path],
+      ['sha256', digest],
+      ['mtime', Math.trunc(mtime)],
+      ['ver', formatVer(ver)],
+    ])
+    const header = `#! ${FILE_DIRECTIVE} ${bytes.length} ${body}\n`
     this._parts.push(ENCODER.encode(header), bytes)
   }
 
@@ -110,7 +119,12 @@ export class DeltaWriter {
    */
   addDeletion(path, { mtime, ver }) {
     validateRelPath(path)
-    const header = `#! ${DEL_DIRECTIVE} path=${path} mtime=${Math.trunc(mtime)} ver=${formatVer(ver)}\n`
+    const body = formatFields([
+      ['path', path],
+      ['mtime', Math.trunc(mtime)],
+      ['ver', formatVer(ver)],
+    ])
+    const header = `#! ${DEL_DIRECTIVE} ${body}\n`
     this._parts.push(ENCODER.encode(header))
   }
 
@@ -142,7 +156,7 @@ export class DeltaReader {
   _line(end) {
     const line = this._payload.subarray(this._cursor, end)
     this._cursor = end + 1
-    return decodeAscii(line)
+    return DECODER.decode(line)
   }
 
   /**

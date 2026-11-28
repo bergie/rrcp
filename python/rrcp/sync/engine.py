@@ -41,13 +41,15 @@ def conflict_name(path, node, now):
 
 def build_manifest(entries):
     """Serialize index entries into a sync-manifest payload (sorted lines)."""
-    return ("\n".join(entry.to_line() for entry in sorted(entries, key=lambda e: e.path)) + "\n").encode()
+    return (
+        "\n".join(entry.to_line() for entry in sorted(entries, key=lambda e: e.path)) + "\n"
+    ).encode("utf-8")
 
 
 def parse_manifest(payload):
     """Parse a sync-manifest payload into FileEntry values."""
     entries = []
-    for line in payload.decode("ascii").split("\n"):
+    for line in payload.decode("utf-8").split("\n"):
         if not line:
             continue
         entries.append(FileEntry.from_line(line))

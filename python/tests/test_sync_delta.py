@@ -31,11 +31,28 @@ class DeltaWriterTests(unittest.TestCase):
 
     def test_writer_rejects_unsafe_paths(self):
         writer = DeltaWriter()
-        for path in ("/abs.md", "../up.md", "mid/../dle.md", "space path.md", ""):
+        for path in ("/abs.md", "../up.md", "mid/../dle.md", "", "a\nb.md"):
             with self.assertRaises(DeltaError):
                 writer.add_file(path, b"x", mtime=0, ver={"a": 1})
             with self.assertRaises(DeltaError):
                 writer.add_deletion(path, mtime=0, ver={"a": 1})
+
+    def test_spaces_and_unicode_roundtrip(self):
+        # real-world note names: Obsidian titles commonly contain spaces,
+        # unicode, and quotes-adjacent characters
+        writer = DeltaWriter()
+        paths = (
+            "My Notes/2026-11-28 Log.md",
+            "notes/Zettelkästen ✓.md",
+            'weird \\ "quoted".md',
+        )
+        for i, path in enumerate(paths):
+            writer.add_file(path, f"content {i}".encode(), mtime=i, ver={"a": i + 1})
+        writer.add_deletion("old draft final.md", mtime=9, ver={"a": 9})
+        events = list(iter_delta(writer.getvalue()))
+        self.assertEqual([event["path"] for event in events], list(paths) + ["old draft final.md"])
+        self.assertEqual(events[0]["data"], b"content 0")
+        self.assertEqual(events[1]["data"], b"content 1")
 
     def test_content_containing_directive_lines_stays_framed(self):
         # raw binary content that itself looks like a delta header must not
@@ -132,7 +149,8 @@ class BuildDeltaHelperTests(unittest.TestCase):
 
     def test_validate_rel_path(self):
         validate_rel_path("gear/anchor-watch.md")
-        for path in ("/abs", "..", "a/../b", "a//b", " "):
+        validate_rel_path("My Notes/spacey name.md")  # spaces are legal now
+        for path in ("/abs", "..", "a/../b", "a//b", "a\nb"):
             with self.assertRaises(DeltaError):
                 validate_rel_path(path)
 

@@ -4,6 +4,7 @@
 // stay byte-for-byte interoperable — cross-language parity is enforced
 // by fixtures generated from the Python side (test/parity.test.js).
 
+import { formatFields, tokenize } from './fields.js'
 import { sha256Hex } from '../sha256.js'
 
 /** 42 days (SPEC.md §6.1). */
@@ -120,13 +121,17 @@ export class FileEntry {
   static fromLine(line) {
     /** @type {Record<string, string>} */
     const fields = {}
-    for (const token of line.split(' ')) {
-      const eq = token.indexOf('=')
-      const key = token.slice(0, eq)
-      if (eq <= 0 || key in fields) {
+    let pairs
+    try {
+      pairs = tokenize(line)
+    } catch (error) {
+      throw new ShareIndexError(String(error.message || error))
+    }
+    for (const [key, value] of pairs) {
+      if (key in fields) {
         throw new ShareIndexError(`malformed index entry: ${JSON.stringify(line)}`)
       }
-      fields[key] = token.slice(eq + 1)
+      fields[key] = value
     }
     for (const key of ENTRY_FIELDS) {
       if (!(key in fields)) {
@@ -151,14 +156,14 @@ export class FileEntry {
 
   /** @returns {string} */
   toLine() {
-    return [
-      `path=${this.path}`,
-      `sha256=${this.sha256}`,
-      `mtime=${this.mtime}`,
-      `size=${this.size}`,
-      `ver=${formatVer(this.ver)}`,
-      `deleted=${this.deleted ? 1 : 0}`,
-    ].join(' ')
+    return formatFields([
+      ['path', this.path],
+      ['sha256', this.sha256],
+      ['mtime', this.mtime],
+      ['size', this.size],
+      ['ver', formatVer(this.ver)],
+      ['deleted', this.deleted ? 1 : 0],
+    ])
   }
 
   /**

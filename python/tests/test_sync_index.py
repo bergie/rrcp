@@ -73,6 +73,16 @@ class FileEntryTests(unittest.TestCase):
         self.assertEqual(parsed.ver, entry.ver)
         self.assertFalse(parsed.deleted)
 
+    def test_spaces_and_unicode_paths_roundtrip(self):
+        for path in (
+            "My Notes/2026-11-28 Log.md",
+            "notes/Zettelkästen ✓.md",
+            'weird \\ "quoted".md',
+        ):
+            entry = FileEntry(path=path, sha256=digest(1), mtime=1, size=1, ver={"a": 1})
+            parsed = FileEntry.from_line(entry.to_line())
+            self.assertEqual(parsed.path, path)
+
     def test_unsafe_paths_rejected(self):
         for path in ("/etc/passwd", "../escape", "ok/../bad", ""):
             with self.assertRaises(ShareIndexError):

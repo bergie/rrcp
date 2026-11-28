@@ -28,13 +28,17 @@ test('parity: share index parses the Python fixture exactly', () => {
   assert.equal(index.node, 'tdeck')
   assert.equal(index.seq, 42)
   assert.deepEqual(index.ignore, ['.*', '*.tmp', '*.sync-conflict-*'])
-  assert.equal(Object.keys(index.entries).length, 2)
+  assert.equal(Object.keys(index.entries).length, 3)
   const anchor = index.entries['gear/anchor-watch.md']
   assert.equal(anchor.sha256, '9a1f000000000000000000000000000000000000000000000000000000000000')
   assert.equal(anchor.mtime, 1795679000)
   assert.equal(anchor.size, 1420)
   assert.deepEqual(anchor.ver, { tdeck: 12, lilleoe: 8 })
   assert.equal(anchor.deleted, false)
+  // spaces and unicode survive the ndb format byte-exactly
+  const zettel = index.entries['My Notes/Zettelkästen ✓.md']
+  assert.equal(zettel.sha256, '5e5e000000000000000000000000000000000000000000000000000000000000')
+  assert.deepEqual(zettel.ver, { tdeck: 1 })
 })
 
 test('parity: share index re-serializes byte-identical', () => {
@@ -44,8 +48,8 @@ test('parity: share index re-serializes byte-identical', () => {
 
 test('parity: delta stream parses with exact framing and content', () => {
   const events = [...iterDelta(DELTA_FIXTURE)]
-  assert.equal(events.length, 3)
-  const [anchor, logbook, tombstone] = events
+  assert.equal(events.length, 4)
+  const [anchor, logbook, zettel, tombstone] = events
   assert.equal(anchor.type, 'file')
   assert.equal(anchor.path, 'gear/anchor-watch.md')
   assert.equal(anchor.mtime, 1795679000)
@@ -60,9 +64,11 @@ test('parity: delta stream parses with exact framing and content', () => {
   assert.equal(logbook.path, 'logbook/2026-11-26.md')
   // raw latin-1-ish bytes survive verbatim (no escaping layer)
   assert.ok([...logbook.data].includes(0xd6) && [...logbook.data].includes(0xe9))
+  assert.equal(zettel.path, 'My Notes/Zettelkästen ✓.md')
+  assert.equal(new TextDecoder().decode(zettel.data), 'Käyttöä.\n')
   assert.equal(tombstone.type, 'deletion')
-  assert.equal(tombstone.path, 'old-draft.md')
-  assert.deepEqual(tombstone.ver, { tdeck: 14, lilleoe: 8 })
+  assert.equal(tombstone.path, 'old draft final.md')
+  assert.deepEqual(tombstone.ver, { tdeck: 15, lilleoe: 8 })
 })
 
 test('parity: delta stream rebuilds byte-identical', () => {
@@ -134,9 +140,9 @@ test('parity: buildDelta helper matches DeltaWriter output', () => {
   assert.deepEqual(stream, writer.getvalue())
 })
 
-test('parity: unsafe paths rejected in delta records', () => {
+test('parity: unsafe paths rejected; spaces and unicode legal', () => {
   const writer = new DeltaWriter()
-  for (const path of ['/abs.md', '../up.md', 'mid/../dle.md', 'space path.md', '']) {
+  for (const path of ['/abs.md', '../up.md', 'mid/../dle.md', '', 'a\nb.md']) {
     assert.throws(() => validateRelPath(path), DeltaError, path)
     assert.throws(
       () => writer.addFile(path, new Uint8Array(1), { mtime: 0, ver: { a: 1 } }),
@@ -144,4 +150,15 @@ test('parity: unsafe paths rejected in delta records', () => {
     )
     assert.throws(() => writer.addDeletion(path, { mtime: 0, ver: { a: 1 } }), DeltaError)
   }
+  // spaces and unicode round-trip exactly (Obsidian-style note names)
+  const paths = ['My Notes/2026-11-28 Log.md', 'notes/Zettelkästen ✓.md']
+  for (const [i, path] of paths.entries()) {
+    writer.addFile(path, new TextEncoder().encode(`content ${i}`), {
+      mtime: i,
+      ver: { a: i + 1 },
+    })
+  }
+  writer.addDeletion('old draft final.md', { mtime: 9, ver: { a: 9 } })
+  const events = [...iterDelta(writer.getvalue())]
+  assert.deepEqual(events.map((event) => event.path), [...paths, 'old draft final.md'])
 })

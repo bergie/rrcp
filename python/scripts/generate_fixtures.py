@@ -75,6 +75,15 @@ def _share_index():
                 2890,
                 {"tdeck": 13, "lilleoe": 8},
             ),
+            # real-world note names: spaces and unicode must survive the
+            # wire format byte-exactly
+            "My Notes/Zettelkästen ✓.md": _entry(
+                "My Notes/Zettelkästen ✓.md",
+                "5e5e000000000000000000000000000000000000000000000000000000000000",
+                1795679500,
+                7,
+                {"tdeck": 1},
+            ),
         },
     )
 
@@ -84,7 +93,7 @@ def generate(base):
 
     # §6.1 share index
     with open(os.path.join(base, "share-notes.ndb"), "wb") as handle:
-        handle.write(_share_index().serialize().encode("ascii"))
+        handle.write(_share_index().serialize().encode("utf-8"))
 
     # §6.2 delta stream: two files (one with tricky binary content) + tombstone
     writer = DeltaWriter()
@@ -100,7 +109,13 @@ def generate(base):
         mtime=1795679410,
         ver={"tdeck": 13, "lilleoe": 8},
     )
-    writer.add_deletion("old-draft.md", mtime=1795679500, ver={"tdeck": 14, "lilleoe": 8})
+    writer.add_file(
+        "My Notes/Zettelk\u00e4sten \u2713.md",
+        "K\u00e4ytt\u00f6\u00e4.\n".encode(),
+        mtime=1795679500,
+        ver={"tdeck": 1},
+    )
+    writer.add_deletion("old draft final.md", mtime=1795679600, ver={"tdeck": 15, "lilleoe": 8})
     with open(os.path.join(base, "sync-delta.bin"), "wb") as handle:
         handle.write(writer.getvalue())
 

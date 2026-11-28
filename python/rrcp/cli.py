@@ -135,6 +135,10 @@ def build_node(args):
         index.node = args.node
     else:
         index = SyncIndex(share=args.share, root=args.share_root, node=args.node)
+    if args.max_file_bytes is not None:
+        # explicit CLI policy wins over the persisted header, and the next
+        # persist() records the override
+        index.max_file_bytes = args.max_file_bytes
     engine = SyncEngine(index, args.share_root, persist_path=index_path)
     authority = ShareAuthority(args.share, owner_key, owner_hash, salt=salt)
     peer_hash = bytes.fromhex(args.peer) if args.peer else None
@@ -270,6 +274,12 @@ def main(argv=None):
     parser.add_argument("--peer", help="peer transport destination hash (hex); enables one-hop sync")
     parser.add_argument("--rns-config", help="RNS config directory (default: standard location)")
     parser.add_argument("--interval", type=int, default=30, help="scan interval seconds")
+    parser.add_argument(
+        "--max-file-bytes",
+        type=int,
+        default=None,
+        help="per-file size cap (default: index value or 65536); raise to include attachments",
+    )
     args = parser.parse_args(argv)
 
     if args.peer and len(args.peer) != 32:

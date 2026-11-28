@@ -13,11 +13,17 @@ byte length, so the receiver extracts files in a single streaming pass
 with zero escaping or Base64 overhead, verifying each file's ``sha256``
 before handing it to the caller (SPEC.md §8 bounds: a line buffer plus a
 per-file buffer, nothing more).
+
+Header lines are UTF-8; token values containing spaces or quotes are
+double-quoted with backslash escapes (see :mod:`rrcp.sync.fields`), so
+real-world note names (``My Notes/2026-11-28 Log.md``, unicode titles)
+round-trip exactly.
 """
 
 import hashlib
 import io
 
+from .fields import format_fields, tokenize
 from .index import format_ver, parse_ver
 
 FILE_DIRECTIVE = "rncp-file"
@@ -31,20 +37,32 @@ class DeltaError(ValueError):
 
 
 def validate_rel_path(path):
-    """Enforce the §8 path traversal guard for share-relative paths."""
-    if not path or path.startswith("/") or any(part in ("", ".", "..") for part in path.split("/")):
+    """Enforce the §8 path traversal guard for share-relative paths.
+
+    Spaces and non-ASCII characters are legal (quoted/UTF-8 on the wire);
+    absolute paths, traversal segments, empty segments, and line-framing
+    characters are not.
+    """
+    if (
+        not path
+        or path.startswith("/")
+        or any(part in ("", ".", "..") for part in path.split("/"))
+    ):
         raise DeltaError(f"unsafe share path: {path!r}")
-    if any(c.isspace() for c in path):
-        raise DeltaError(f"share paths must not contain whitespace: {path!r}")
+    if any(ch in path for ch in ("\n", "\r", "\x00")):
+        raise DeltaError(f"share paths must not contain framing characters: {path!r}")
 
 
 def _parse_kv(tokens, line):
     """Parse ``key=value`` tokens into a dict, rejecting duplicates."""
     fields = {}
-    for token in tokens:
-        key, sep, value = token.partition("=")
-        if not sep or not key or key in fields:
-            raise DeltaError(f"malformed delta header field: {token!r}")
+    try:
+        pairs = tokenize(" ".join(tokens))
+    except ValueError as exc:
+        raise DeltaError(str(exc)) from exc
+    for key, value in pairs:
+        if key in fields:
+            raise DeltaError(f"malformed delta header field: duplicate {key!r}")
         fields[key] = value
     return fields
 
@@ -69,18 +87,28 @@ class DeltaWriter:
         data = bytes(data)
         digest = sha256 or hashlib.sha256(data).hexdigest()
         header = (
-            f"#! {FILE_DIRECTIVE} {len(data)} path={path} sha256={digest} "
-            f"mtime={int(mtime)} ver={format_ver(ver)}\n"
+            format_fields(
+                (
+                    ("path", path),
+                    ("sha256", digest),
+                    ("mtime", int(mtime)),
+                    ("ver", format_ver(ver)),
+                )
+            )
         )
-        self._buf += header.encode("ascii") + data
+        self._buf += f"#! {FILE_DIRECTIVE} {len(data)} {header}\n".encode("utf-8") + data
 
     def add_deletion(self, path, *, mtime, ver):
         """Append one ``#! rncp-del`` tombstone record."""
         validate_rel_path(path)
-        header = (
-            f"#! {DEL_DIRECTIVE} path={path} mtime={int(mtime)} ver={format_ver(ver)}\n"
+        header = format_fields(
+            (
+                ("path", path),
+                ("mtime", int(mtime)),
+                ("ver", format_ver(ver)),
+            )
         )
-        self._buf += header.encode("ascii")
+        self._buf += f"#! {DEL_DIRECTIVE} {header}\n".encode("utf-8")
 
     def getvalue(self):
         return bytes(self._buf)
@@ -104,9 +132,7 @@ class DeltaReader:
                 return
             if not line.endswith(b"\n"):
                 raise DeltaError(f"unterminated delta header: {line!r}")
-            if not line.isascii():
-                raise DeltaError("delta headers must be ASCII")
-            text = line[:-1].decode("ascii")
+            text = line[:-1].decode("utf-8")
             if not text:
                 continue
             directive, rest = _parse_header(text)
