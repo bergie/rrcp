@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-28
+
 ### Added
 
 - Repository structured for multi-language reference implementations of SPEC.md, following the Dacar repository layout: canonical Python package and a JavaScript ESM port, with a C++ (microReticulum) port planned.
