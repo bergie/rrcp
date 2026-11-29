@@ -77,10 +77,12 @@ def main(argv=None):
     if len(args.grade) != 1:
         parser.error("--grade must be a single priority-grade character")
     try:
-        bytes.fromhex(args.salt)
+        salt = bytes.fromhex(args.salt)
         peer_hash = bytes.fromhex(args.peer)
     except ValueError:
         parser.error("--salt and --peer must be hex")
+    if len(salt) != 32:
+        parser.error("--salt must be 64 hex chars (32 bytes)")
     if len(peer_hash) != 16:
         parser.error("--peer must be a 32-hex-char transport destination hash")
     unknown_flags = [flag for flag in args.flag if flag not in KNOWN_FLAGS]

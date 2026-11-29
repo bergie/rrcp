@@ -164,9 +164,11 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        bytes.fromhex(args.salt)
+        salt = bytes.fromhex(args.salt)
     except ValueError:
         parser.error("--salt must be hex")
+    if len(salt) != 32:
+        parser.error("--salt must be 64 hex chars (32 bytes)")
     if args.peer:
         if len(args.peer) != 32:
             parser.error("--peer must be a 32-hex-char transport destination hash")

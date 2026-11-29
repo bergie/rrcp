@@ -13,6 +13,10 @@
 - Disposition reports (§3.1) in the canonical Python implementation: envelopes flagged `report-deliv` receive a `cmd=rrcp-report` grade-0 record on delivery, `report-del` ones on expiry — both when the dispatcher expires an inbound job and when the sender-side drain purges a queued expired job.
 - JavaScript custody port mirroring the Python loop, with cross-language parity pinned by deterministic `custody-ccs.rrcp` / `custody-report.rrcp` fixtures.
 
+### Changed
+
+- All CLIs now validate `--salt` as exactly 32 bytes (64 hex chars). Previously any hex was accepted and a wrong-length salt crashed later with an unhandled traceback when minting or verifying caps.
+
 ### Fixed
 
 - The JavaScript transport's `rrcp.transport` destination-hash derivation called an undefined `hexToBytes` helper — any drain or `/rrcp/exec` request over a link with an attested remote identity threw a `ReferenceError`, silently swallowed by drain's catch-all handler, so destination-aware job routing silently degraded to broadcasting. The helper is now defined (the same inline implementation the other JS modules carry).
