@@ -4,7 +4,13 @@ import unittest
 
 from scripts.generate_fixtures import FIXTURE_DIR, generate
 
-FIXTURE_FILES = ("share-notes.ndb", "sync-delta.bin", "envelope-delta.rrcp")
+FIXTURE_FILES = (
+    "share-notes.ndb",
+    "sync-delta.bin",
+    "envelope-delta.rrcp",
+    "custody-ccs.rrcp",
+    "custody-report.rrcp",
+)
 
 
 class FixtureParityTests(unittest.TestCase):

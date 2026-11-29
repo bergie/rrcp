@@ -122,6 +122,52 @@ class Spool:
         _fsync_dir(self._dir("tx"))
         return destination
 
+    def clear_custody(self, job_ids):
+        """Remove ``custody/`` jobs acknowledged by a CCS (SPEC.md §4.2).
+
+        Both ``accepted`` and terminal ``rejected`` entries clear the
+        queue: retrying a cap-denied or expired job is pointless. The
+        caller is responsible for verifying the ids belong to jobs the
+        CCS sender could have received. Returns the removed job ids.
+        """
+        wanted = set(job_ids)
+        removed = []
+        for envelope, path in self.jobs("custody"):
+            if envelope.id in wanted:
+                os.remove(path)
+                removed.append(envelope.id)
+        if removed:
+            _fsync_dir(self._dir("custody"))
+        return removed
+
+    def retry_stale_custody(self, now, timeout):
+        """Requeue ``custody/`` jobs awaiting acceptance past *timeout* (§4.2).
+
+        Age is measured by the custody file's mtime — the moment the job
+        entered custody — not by the envelope's ``created``, which can be
+        days old by the time it is first transmitted. Re-sending a job
+        calls :meth:`to_custody` again, whose atomic replace refreshes
+        the mtime and restarts the retry clock. Returns the retried
+        envelopes.
+        """
+        directory = self._dir("custody")
+        retried = []
+        for name in sorted(os.listdir(directory)):
+            if not name.endswith(".rrcp"):
+                continue
+            path = os.path.join(directory, name)
+            try:
+                age = now - os.path.getmtime(path)
+            except OSError:
+                continue
+            if age <= timeout:
+                continue
+            with open(path, "rb") as handle:
+                envelope = parse(handle.read())
+            self.retry_from_custody(envelope)
+            retried.append(envelope)
+        return retried
+
     def has_seen(self, marker):
         """Return True if a replay marker exists in ``seen/`` (SPEC.md §5)."""
         _validate_seen_marker(marker)

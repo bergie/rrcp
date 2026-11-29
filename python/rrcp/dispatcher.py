@@ -72,7 +72,9 @@ class Receipt:
     Signals and disposition reports (§4.2, §3.1 flags).
     """
 
-    def __init__(self, envelope, status, reason=None, size=0, duration_ms=0):
+    def __init__(
+        self, envelope, status, reason=None, size=0, duration_ms=0, sender_destination_hash=None
+    ):
         self.id = envelope.id
         self.src = envelope.fields["src"]
         self.cmd = envelope.cmd
@@ -84,6 +86,10 @@ class Receipt:
         self.custody = envelope.has_flag("custody")
         self.report_delivery = envelope.has_flag("report-deliv")
         self.report_deletion = envelope.has_flag("report-del")
+        # the sender's routable transport destination hash, provided by
+        # link-based convergence layers so CCS/report records reach the
+        # peer instead of an unroutable identity hash
+        self.sender_destination_hash = sender_destination_hash
 
     def __repr__(self):
         detail = f" ({self.reason})" if self.reason else ""
@@ -177,7 +183,14 @@ class Dispatcher:
         # every terminal state consumes the job from rx/
         os.remove(path)
         self._log(now, envelope, size, duration_ms, bearer, status, reason)
-        return Receipt(envelope, status, reason=reason, size=size, duration_ms=duration_ms)
+        return Receipt(
+            envelope,
+            status,
+            reason=reason,
+            size=size,
+            duration_ms=duration_ms,
+            sender_destination_hash=sender_destination_hash,
+        )
 
     def _run(self, envelope, path, now, bearer, sender_hash=None, sender_destination_hash=None):
         """The pipeline proper; returns ``(status, reason)``."""

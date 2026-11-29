@@ -1,0 +1,13 @@
+v=1
+id=cc000001
+grade=0
+src=4d12e890aabbccdd1122334455667788
+dst=8f3a1c9b2e4d7011aabbccddeeff0011
+created=1795679520
+ttl=604800
+cmd=rrcp-ccs
+sha256=7b8fc1e6260f96f6b0a45c7d7da6c8bd79824ee19804804cc7b5cc3e6b9ceac7
+cap=none
+
+accepted=019a4f12,019a4f13
+rejected=019a4f14:cap-denied

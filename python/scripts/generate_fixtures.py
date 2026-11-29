@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import RNS
 
 from rrcp import Envelope, RELATION_WRITE, ShareAuthority
+from rrcp.custody import build_record, ccs_payload, report_payload
 from rrcp.sync.delta import DeltaWriter
 from rrcp.sync.index import FileEntry, SyncIndex
 
@@ -138,6 +139,36 @@ def generate(base):
     )
     with open(os.path.join(base, "envelope-delta.rrcp"), "wb") as handle:
         handle.write(envelope.serialize())
+
+    # §4.2 Compressed Custody Signal — deterministic administrative record
+    # (grade 0, infrastructure cap placeholder, no flags)
+    ccs = build_record(
+        "rrcp-ccs",
+        "4d12e890aabbccdd1122334455667788",
+        "8f3a1c9b2e4d7011aabbccddeeff0011",
+        ccs_payload(
+            ["019a4f12", "019a4f13"],
+            [("019a4f14", "cap-denied")],
+        ),
+        1795679520,
+        604800,
+    )
+    ccs.fields["id"] = "cc000001"
+    with open(os.path.join(base, "custody-ccs.rrcp"), "wb") as handle:
+        handle.write(ccs.serialize())
+
+    # §3.1 disposition report — same conventions as the CCS
+    report = build_record(
+        "rrcp-report",
+        "4d12e890aabbccdd1122334455667788",
+        "8f3a1c9b2e4d7011aabbccddeeff0011",
+        report_payload("019a4f12", "delivered"),
+        1795679520,
+        604800,
+    )
+    report.fields["id"] = "cc000002"
+    with open(os.path.join(base, "custody-report.rrcp"), "wb") as handle:
+        handle.write(report.serialize())
 
 
 if __name__ == "__main__":

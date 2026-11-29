@@ -27,6 +27,7 @@ from .auth import (
     owner_hash_from_public_key,
     parse_caps,
 )
+from .custody import parse_ccs
 from .dispatcher import Dispatcher
 from .spool import Spool
 from .sync.engine import SyncEngine
@@ -205,10 +206,44 @@ def build_handlers(mounts, spool, identity_hash, ttl=DEFAULT_TTL, now=None):
         mount = mount_for(args)
         mount.engine.apply_delta(envelope.payload)
 
+    def rrcp_ccs(envelope, args, context=None):
+        """Reconcile our ``custody/`` queue against a received CCS (§4.2).
+
+        Only jobs actually addressed to the CCS sender are cleared, so a
+        hostile peer cannot wave away custody for jobs bound elsewhere:
+        the custody envelope's ``dst`` must match the attested sender's
+        transport destination hash (link bearers) or the CCS ``src``
+        (self-attested physical-media bearers, §4.3). Terminal
+        rejections clear the queue too — retrying a cap-denied or
+        handler-error job is pointless.
+        """
+        sender_hash = context.get("sender_hash") if context else None
+        if sender_hash is not None and envelope.fields["src"] != sender_hash.hex():
+            # the record did not originate with the peer that sent it
+            return
+        if context and context.get("sender_destination_hash"):
+            dst_hex = context["sender_destination_hash"].hex()
+        else:
+            dst_hex = envelope.fields["src"]
+        accepted, rejected = parse_ccs(envelope.payload)
+        wanted = set(accepted) | {job_id for job_id, _ in rejected}
+        ours = {
+            job.id
+            for job, _ in spool.jobs("custody")
+            if job.fields["dst"] == dst_hex and job.id in wanted
+        }
+        spool.clear_custody(ours)
+
+    def rrcp_report(envelope, args, context=None):
+        """Accept a disposition report (§3.1). The dispatcher's xferlog
+        already accounts the record; nothing further to do."""
+
     return {
         "sync-manifest": sync_manifest,
         "sync-pull": sync_pull,
         "sync-delta": sync_delta,
+        "rrcp-ccs": rrcp_ccs,
+        "rrcp-report": rrcp_report,
     }
 
 
@@ -417,6 +452,9 @@ def run_daemon(args):
             if transport.links:
                 for link in list(transport.links):
                     transport.drain(link)
+            # custody jobs unacknowledged past the retry timeout ride the
+            # next drain again (§4.2); no link is needed to requeue them
+            transport.retry_custody()
             time.sleep(0.2)
     except KeyboardInterrupt:
         print("rrcpd: shutting down", file=sys.stderr)

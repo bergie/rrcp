@@ -30,6 +30,7 @@ import time
 
 import RNS
 
+from .custody import build_report, emit_acknowledgements
 from .envelope import EnvelopeError
 from .grades import is_eligible
 #: Path registered for small control jobs (§4.1).
@@ -37,6 +38,10 @@ EXEC_PATH = "/rrcp/exec"
 
 #: Jobs up to this size go over link.request() (§4.1).
 SMALL_JOB_BYTES = 380
+
+#: Default retransmit timeout for custody jobs awaiting CCS acceptance
+#: (§4.2, configurable via the ``custody_retry`` option).
+CUSTODY_RETRY_SECONDS = 300
 
 
 class Transport:
@@ -60,6 +65,7 @@ class Transport:
         aspect="transport",
         now=None,
         stamps=True,
+        custody_retry=CUSTODY_RETRY_SECONDS,
     ):
         # RNS 1.6.0 announce stamps are proof-of-work mined at announce time
         # (tens of seconds per destination at the default target value).
@@ -70,6 +76,7 @@ class Transport:
         self.dispatcher = dispatcher
         self.max_grade = max_grade
         self.max_bytes = max_bytes
+        self.custody_retry = custody_retry
         self._now = now
         self.links = []
         self.events = []  # (kind, detail) tuples for tests and status
@@ -168,6 +175,8 @@ class Transport:
         if envelope is None:
             return b"rejected:malformed"
         receipts = self._dispatch(sender_hash, self._remote_destination_hash(self._link_by_id(link_id)))
+        if self.spool is not None:
+            emit_acknowledgements(self.spool, receipts, self.identity.hash, now=self._time())
         if receipts and receipts[0].status == "delivered":
             return f"accepted:{envelope.id}".encode()
         reason = receipts[0].reason if receipts and receipts[0].reason else "pending"
@@ -200,7 +209,11 @@ class Transport:
             data = data.read()
         envelope = self._ingest(bytes(data))
         if envelope is not None:
-            self._dispatch(sender_hash, sender_destination_hash)
+            receipts = self._dispatch(sender_hash, sender_destination_hash)
+            if self.spool is not None:
+                emit_acknowledgements(
+                    self.spool, receipts, self.identity.hash, now=self._time()
+                )
 
     def _ingest(self, data):
         """Ingest envelope bytes into rx/; returns the envelope or None."""
@@ -242,7 +255,14 @@ class Transport:
 
     def _drain_locked(self, link, timeout):
         remote_hash = self._remote_destination_hash(link)
-        self.spool.purge_expired(self._time())
+        expired = self.spool.purge_expired(self._time())
+        for envelope in expired:
+            if envelope.has_flag("report-del"):
+                self.spool.enqueue(
+                    build_report(
+                        envelope, "expired", self.identity.hash, now=self._time()
+                    )
+                )
         sent = []
         for envelope, path in self.spool.jobs("tx"):
             if remote_hash is not None and envelope.fields["dst"] != remote_hash.hex():
@@ -257,13 +277,25 @@ class Transport:
                 ack = self._request_exec(link, data, timeout)
                 if ack is None or not ack.startswith(b"accepted:"):
                     continue
+                # the synchronous request ack is itself the acceptance
+                # (§4.1); no custody copy needed regardless of flags
+                os.remove(path)
             else:
                 if not self._send_resource(link, data, timeout):
                     continue
-            os.remove(path)
+                if envelope.has_flag("custody"):
+                    # the receiver's CCS (§4.2) clears the custody copy
+                    # once the job lands; until then it is retained here
+                    self.spool.to_custody(envelope)
+                else:
+                    os.remove(path)
             sent.append(envelope.id)
             self.events.append(("sent", envelope.id))
         return sent
+
+    def retry_custody(self, timeout=None):
+        """Requeue ``custody/`` jobs unacknowledged past the retry timeout (§4.2)."""
+        return self.spool.retry_stale_custody(self._time(), timeout or self.custody_retry)
 
     def _time(self):
         if self._now is None:
