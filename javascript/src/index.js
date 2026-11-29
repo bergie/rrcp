@@ -11,6 +11,9 @@ export {
   decodeCap,
   encodeCap,
   INFRASTRUCTURE_COMMANDS,
+  ownerHashFromPublicKey,
+  parseCaps,
+  ProvisionedCaps,
   RELATION_EXECUTE,
   RELATION_READ,
   RELATION_WRITE,
@@ -27,6 +30,16 @@ export {
   Receipt,
   UnknownCommandError,
 } from "./dispatcher.js";
+export {
+  buildRecord,
+  buildReport,
+  ccsPayload,
+  emitAcknowledgements,
+  INFRASTRUCTURE_CAP,
+  parseCcs,
+  RECORD_TTL,
+  reportPayload,
+} from "./custody.js";
 export {
   Envelope,
   EnvelopeError,

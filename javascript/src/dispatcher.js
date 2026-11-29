@@ -57,7 +57,7 @@ export class Receipt {
    * @param {string} status delivered|duplicate|expired|rejected
    * @param {{ reason?: string, size?: number, durationMs?: number }} [detail]
    */
-  constructor(envelope, status, { reason, size = 0, durationMs = 0 } = {}) {
+  constructor(envelope, status, { reason, size = 0, durationMs = 0, senderDestinationHash = null } = {}) {
     this.id = envelope.id;
     this.src = envelope.fields.src;
     this.cmd = envelope.cmd;
@@ -69,6 +69,10 @@ export class Receipt {
     this.custody = envelope.hasFlag("custody");
     this.reportDelivery = envelope.hasFlag("report-deliv");
     this.reportDeletion = envelope.hasFlag("report-del");
+    // the sender's routable transport destination hash, provided by
+    // link-based convergence layers so CCS/report records reach the
+    // peer instead of an unroutable identity hash
+    this.senderDestinationHash = senderDestinationHash;
   }
 
   toString() {
@@ -236,7 +240,12 @@ export class Dispatcher {
       status,
       reason,
     );
-    return new Receipt(envelope, status, { reason, size, durationMs });
+    return new Receipt(envelope, status, {
+      reason,
+      size,
+      durationMs,
+      senderDestinationHash,
+    });
   }
 
   /**

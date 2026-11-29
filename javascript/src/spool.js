@@ -196,6 +196,61 @@ export class Spool {
   }
 
   /**
+   * Remove `custody/` jobs acknowledged by a CCS (SPEC.md §4.2). Both
+   * `accepted` and terminal `rejected` entries clear the queue: retrying
+   * a cap-denied or expired job is pointless. The caller is responsible
+   * for verifying the ids belong to jobs the CCS sender could have
+   * received. Returns the removed job ids.
+   *
+   * @param {Iterable<string>} jobIds
+   * @returns {Promise<string[]>}
+   */
+  async clearCustody(jobIds) {
+    await this.ready;
+    const wanted = new Set(jobIds);
+    /** @type {string[]} */
+    const removed = [];
+    for (const { envelope, path } of await this.jobs("custody")) {
+      if (wanted.has(envelope.id)) {
+        await this.fs.unlink(path);
+        removed.push(envelope.id);
+      }
+    }
+    if (removed.length) await this.syncDir("custody");
+    return removed;
+  }
+
+  /**
+   * Requeue `custody/` jobs awaiting acceptance past `timeout` (§4.2).
+   * Age is measured by the custody file's mtime — the moment the job
+   * entered custody — not by the envelope's `created`, which can be days
+   * old by the time it is first transmitted. Re-sending a job calls
+   * `toCustody` again, whose atomic rename refreshes the mtime and
+   * restarts the retry clock. Returns the retried envelopes.
+   *
+   * @param {number} now unix seconds
+   * @param {number} timeout seconds
+   * @returns {Promise<import('./envelope.js').Envelope[]>}
+   */
+  async retryStaleCustody(now, timeout) {
+    await this.ready;
+    const directory = joinPath(this.root, "custody");
+    /** @type {import('./envelope.js').Envelope[]} */
+    const retried = [];
+    for (const name of (await this.fs.readdir(directory)).slice().sort()) {
+      if (!name.endsWith(".rrcp")) continue;
+      const path = joinPath(directory, name);
+      const mtimeMs = (await this.fs.stat(path)).mtimeMs;
+      if (mtimeMs === undefined) continue;
+      if (now - Math.trunc(mtimeMs / 1000) <= timeout) continue;
+      const envelope = parse(await this.fs.readFile(path));
+      await this.retryFromCustody(envelope);
+      retried.push(envelope);
+    }
+    return retried;
+  }
+
+  /**
    * Return true if a replay marker exists in `seen/` (SPEC.md §5).
    *
    * @param {string} marker

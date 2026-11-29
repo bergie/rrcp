@@ -11,6 +11,11 @@
 - docs/sneakernet.md: the sneakernet guide — bandwidth math, the interchange layout, addressing peers by identity hash, a four-mount worked trip between two offline islands, custody semantics, and troubleshooting.
 - Hop-by-hop custody loop (§4.2) in the canonical Python implementation: drain moves custody-flagged jobs from `tx/` to `custody/` after a successful Resource transfer (the synchronous `/rrcp/exec` ack already covers small jobs), a retransmit timeout (default 300 s, `Transport(..., custody_retry=...)`) requeues unacknowledged custody jobs, and the receiver emits a `cmd=rrcp-ccs` grade-0 administrative record after dispatch — `accepted=<ids>` / `rejected=<id>:<reason>` lines, one record per sender destination, never for infrastructure records (which would recurse). Senders reconcile through the daemon's `rrcp-ccs` handler, which only clears custody jobs actually addressed to the CCS sender (attested transport destination hash, or the CCS `src` for self-attested physical-media bearers) so a hostile peer cannot wave away custody for jobs bound elsewhere.
 - Disposition reports (§3.1) in the canonical Python implementation: envelopes flagged `report-deliv` receive a `cmd=rrcp-report` grade-0 record on delivery, `report-del` ones on expiry — both when the dispatcher expires an inbound job and when the sender-side drain purges a queued expired job.
+- JavaScript custody port mirroring the Python loop, with cross-language parity pinned by deterministic `custody-ccs.rrcp` / `custody-report.rrcp` fixtures.
+
+### Fixed
+
+- The JavaScript transport's `rrcp.transport` destination-hash derivation called an undefined `hexToBytes` helper — any drain or `/rrcp/exec` request over a link with an attested remote identity threw a `ReferenceError`, silently swallowed by drain's catch-all handler, so destination-aware job routing silently degraded to broadcasting. The helper is now defined (the same inline implementation the other JS modules carry).
 
 ## [0.1.0] - 2026-11-28
 

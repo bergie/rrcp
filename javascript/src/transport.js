@@ -14,8 +14,10 @@
 
 import { Destination, DestType, Link, Resource } from "@reticulum/core";
 import { TransportCore } from "@reticulum/core/src/transport/transport.js";
+import { buildReport, emitAcknowledgements } from "./custody.js";
 import { EnvelopeError } from "./envelope.js";
 import { isEligible } from "./grades.js";
+import { sha256Hex } from "./sha256.js";
 
 const DECODER = new TextDecoder();
 const ENCODER = new TextEncoder();
@@ -25,6 +27,12 @@ export const EXEC_PATH = "/rrcp/exec";
 
 /** Jobs up to this size go over link.request() (§4.1). */
 export const SMALL_JOB_BYTES = 380;
+
+/**
+ * Default retransmit timeout for custody jobs awaiting CCS acceptance
+ * (§4.2, configurable via the `custodyRetry` option).
+ */
+export const CUSTODY_RETRY_SECONDS = 300;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -46,6 +54,8 @@ export class Transport {
    * @param {string} [options.appName]
    * @param {string} [options.aspect]
    * @param {number|(() => number)} [options.now]
+   * @param {number} [options.custodyRetry] retransmit timeout for custody
+   *        jobs awaiting CCS acceptance (§4.2)
    * @returns {Promise<Transport>}
    */
   static async create({
@@ -59,6 +69,7 @@ export class Transport {
     now,
     rns,
     stamps = true,
+    custodyRetry = CUSTODY_RETRY_SECONDS,
   }) {
     const transport = new Transport(
       identity,
@@ -68,6 +79,7 @@ export class Transport {
       maxBytes,
       now,
     );
+    transport.custodyRetry = custodyRetry;
     transport._name = [appName, aspect].join(".");
     transport.rns = rns;
     // RNS 1.6.0 announce stamps are proof-of-work mined at announce time.
@@ -247,6 +259,9 @@ export class Transport {
       senderHash,
       await _remoteDestinationHash(link),
     );
+    await emitAcknowledgements(this.spool, receipts, this.identity.identityHash, {
+      now: this._time(),
+    });
     if (receipts.length && receipts[0].status === "delivered") {
       return ENCODER.encode(`accepted:${envelope.id}`);
     }
@@ -262,7 +277,10 @@ export class Transport {
     const senderHash = this._senderHash(link);
     const envelope = await this._ingest(resource.data);
     if (envelope !== null) {
-      await this._dispatch(senderHash, await _remoteDestinationHash(link));
+      const receipts = await this._dispatch(senderHash, await _remoteDestinationHash(link));
+      await emitAcknowledgements(this.spool, receipts, this.identity.identityHash, {
+        now: this._time(),
+      });
     }
   }
 
@@ -275,7 +293,15 @@ export class Transport {
    * @returns {Promise<string[]>}
    */
   async drain(link, { timeoutMs = 30000 } = {}) {
-    await this.spool.purgeExpired(this._time());
+    for (const envelope of await this.spool.purgeExpired(this._time())) {
+      if (envelope.hasFlag("report-del")) {
+        await this.spool.enqueue(
+          buildReport(envelope, "expired", this.identity.identityHash, {
+            now: this._time(),
+          }),
+        );
+      }
+    }
     const remoteHash = await _remoteDestinationHash(link);
     /** @type {string[]} */
     const sent = [];
@@ -287,18 +313,38 @@ export class Transport {
       if (!isEligible(envelope.grade, this.maxGrade)) continue;
       const data = await this.spool.fs.readFile(path);
       if (this.maxBytes !== null && data.length > this.maxBytes) continue;
-      let delivered = false;
       if (data.length <= SMALL_JOB_BYTES) {
-        delivered = await this._requestExec(link, data, timeoutMs);
+        const delivered = await this._requestExec(link, data, timeoutMs);
+        if (!delivered) continue;
+        // the synchronous request ack is itself the acceptance (§4.1);
+        // no custody copy needed regardless of flags
       } else {
-        delivered = await this._sendResource(link, data);
+        const delivered = await this._sendResource(link, data);
+        if (!delivered) continue;
+        if (envelope.hasFlag("custody")) {
+          // the receiver's CCS (§4.2) clears the custody copy once the
+          // job lands; until then it is retained here
+          await this.spool.toCustody(envelope);
+          sent.push(envelope.id);
+          this.events.push(["sent", envelope.id]);
+          continue;
+        }
       }
-      if (!delivered) continue;
       await this.spool.fs.unlink(path);
       sent.push(envelope.id);
       this.events.push(["sent", envelope.id]);
     }
     return sent;
+  }
+
+  /**
+   * Requeue `custody/` jobs unacknowledged past the retry timeout (§4.2).
+   *
+   * @param {number} [timeout]
+   * @returns {Promise<import('./envelope.js').Envelope[]>}
+   */
+  async retryCustody(timeout) {
+    return this.spool.retryStaleCustody(this._time(), timeout ?? this.custodyRetry);
   }
 
   /**
@@ -347,20 +393,42 @@ function bytesToHex(bytes) {
 }
 
 /**
- * The remote end's `rrcp.transport` destination hash, mirroring the
- * Python `Destination.hash_from_name_and_identity` derivation:
- * SHA256(SHA256(name)[:10] || identityHash)[:16].
+ * @param {string} hex
+ * @returns {Uint8Array}
+ */
+function hexToBytes(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+/**
+ * The `rrcp.transport` destination hash for an identity hash, mirroring
+ * the Python `Destination.hash_from_name_and_identity` derivation:
+ * SHA256(SHA256(name)[:10] || identityHash)[:16]. Exported for the CLI
+ * provisioning tool, which must print the same hash peers use as their
+ * `--peer` value before either daemon boots.
  *
+ * @param {Uint8Array} identityHash
+ * @returns {Uint8Array}
+ */
+export function transportDestinationHash(identityHash) {
+  const nameBytes = ENCODER.encode("rrcp.transport");
+  const nameHash = hexToBytes(sha256Hex(nameBytes)).subarray(0, 10);
+  const combined = new Uint8Array(nameHash.length + identityHash.length);
+  combined.set(nameHash, 0);
+  combined.set(identityHash, nameHash.length);
+  return hexToBytes(sha256Hex(combined)).subarray(0, 16);
+}
+
+/**
  * @param {any} link
  * @returns {Promise<Uint8Array|null>}
  */
 async function _remoteDestinationHash(link) {
   const remote = link?.remoteIdentity;
   if (!remote) return null;
-  const nameBytes = ENCODER.encode("rrcp.transport");
-  const nameHash = hexToBytes(sha256Hex(nameBytes)).subarray(0, 10);
-  const combined = new Uint8Array(nameHash.length + remote.identityHash.length);
-  combined.set(nameHash, 0);
-  combined.set(remote.identityHash, nameHash.length);
-  return hexToBytes(sha256Hex(combined)).subarray(0, 16);
+  return transportDestinationHash(remote.identityHash);
 }

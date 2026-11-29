@@ -11,6 +11,7 @@
 
 import { RELATION_READ, RELATION_WRITE, ShareAuthority } from "./auth.js";
 import { Envelope } from "./envelope.js";
+import { parseCcs } from "./custody.js";
 
 /** One week (§3.1 ttl default for daemon-issued jobs). */
 export const DEFAULT_TTL = 604800;
@@ -221,6 +222,50 @@ export function buildHandlers(mounts, spool, identityHash, options = {}) {
       const mount = mountFor(args);
       await mount.engine.applyDelta(envelope.payload);
     },
+
+    /**
+     * Reconcile our `custody/` queue against a received CCS (§4.2).
+     * Only jobs actually addressed to the CCS sender are cleared, so a
+     * hostile peer cannot wave away custody for jobs bound elsewhere:
+     * the custody envelope's `dst` must match the attested sender's
+     * transport destination hash (link bearers) or the CCS `src`
+     * (self-attested physical-media bearers, §4.3). Terminal rejections
+     * clear the queue too — retrying a cap-denied or handler-error job
+     * is pointless.
+     *
+     * @param {any} envelope
+     * @param {Record<string, string>} _args
+     * @param {{ senderHash?: Uint8Array|null, senderDestinationHash?: Uint8Array|null }} context
+     */
+    "rrcp-ccs": async (envelope, _args, context) => {
+      if (
+        context?.senderHash &&
+        envelope.fields.src !== bytesToHex(context.senderHash)
+      ) {
+        // the record did not originate with the peer that sent it
+        return;
+      }
+      const dstHex = context?.senderDestinationHash
+        ? bytesToHex(context.senderDestinationHash)
+        : envelope.fields.src;
+      const { accepted, rejected } = parseCcs(envelope.payload);
+      const wanted = new Set([...accepted, ...rejected.map(([id]) => id)]);
+      const ours = (await spool.jobs("custody"))
+        .filter(
+          (job) =>
+            job.envelope.fields.dst === dstHex && wanted.has(job.envelope.id),
+        )
+        .map((job) => job.envelope.id);
+      await spool.clearCustody(ours);
+    },
+
+    /**
+     * Accept a disposition report (§3.1). The dispatcher's xferlog
+     * already accounts the record; nothing further to do.
+     *
+     * @param {any} _envelope
+     */
+    "rrcp-report": async (_envelope) => {},
   };
 }
 
