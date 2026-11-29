@@ -25,6 +25,7 @@ import {
   Tuple,
   verifyOperation,
 } from "@reticulum/dacar";
+import { sha256Hex } from "./sha256.js";
 
 /** Prefix of the Dacar object label for remote-execution commands. */
 export const CMD_OBJECT_PREFIX = "rrcp:cmd";
@@ -339,5 +340,178 @@ export class SharePolicy {
           .join("")} lacks ${relation} on ${objectId}`,
       );
     }
+  }
+}
+
+/**
+ * Dacar issuer hash for an RNS identity's public key: SHA-256 over the
+ * full 64-byte RNS public key (X25519 ‖ Ed25519), truncated to 16 bytes —
+ * exactly `RNS.Identity.hash` and the issuer convention the dacar CLI
+ * uses, so grant operations minted by either side verify on the other.
+ *
+ * @param {Uint8Array} publicKey 64-byte RNS public key
+ * @returns {Promise<Uint8Array>}
+ */
+export async function ownerHashFromPublicKey(publicKey) {
+  const bytes = new Uint8Array(publicKey);
+  if (bytes.length !== 64) {
+    throw new Error(
+      `an RNS identity public key is 64 bytes (X25519 ‖ Ed25519), got ${bytes.length}`,
+    );
+  }
+  return hexToBytes((await sha256Hex(bytes)).slice(0, 32));
+}
+
+/**
+ * Parse `--cap` provisions into unlabeled and share-labeled maps.
+ * `write=TOKEN` labels only the relation; `notes/write=TOKEN` also names
+ * the share it grants (share names are slugs, so the `/` disambiguates).
+ * Unlabeled provisions are only valid when exactly one share is mounted.
+ * Recognized relations are the share relations (`read`, `write`) and
+ * `execute` for remote-execution commands.
+ *
+ * @param {string[]} [values]
+ * @returns {{ unlabeled: Record<string, string>, labeled: Record<string, Record<string, string>> }}
+ */
+export function parseCaps(values) {
+  /** @type {Record<string, string>} */
+  const unlabeled = {};
+  /** @type {Record<string, Record<string, string>>} */
+  const labeled = {};
+  for (const value of values ?? []) {
+    const eq = value.indexOf("=");
+    if (eq <= 0) {
+      throw new Error(`malformed cap provision: ${JSON.stringify(value)}`);
+    }
+    const label = value.slice(0, eq);
+    const token = value.slice(eq + 1);
+    if (!token) {
+      throw new Error(`malformed cap provision: ${JSON.stringify(value)}`);
+    }
+    let share = null;
+    let relation = label;
+    const slash = label.indexOf("/");
+    if (slash !== -1) {
+      share = label.slice(0, slash);
+      relation = label.slice(slash + 1);
+      if (!share) {
+        throw new Error(`malformed cap provision: ${JSON.stringify(value)}`);
+      }
+    }
+    if (!["read", "write", "execute"].includes(relation)) {
+      throw new Error(`unknown relation in cap provision: ${JSON.stringify(relation)}`);
+    }
+    if (/\s/.test(token)) {
+      // cap tokens (base64url or hex) never contain whitespace; a spaced
+      // value means tokens were pasted together
+      throw new Error(`cap token for ${JSON.stringify(label)} contains whitespace`);
+    }
+    const target = share === null ? unlabeled : (labeled[share] ?? (labeled[share] = {}));
+    if (relation in target) {
+      throw new Error(`duplicate cap provision for ${JSON.stringify(label)}`);
+    }
+    target[relation] = token;
+  }
+  return { unlabeled, labeled };
+}
+
+/**
+ * Pre-minted capability tokens for a node that does not hold the owner
+ * key — the finer-grained distribution model. Tokens are signed GRANT
+ * operations minted out-of-band (e.g. by the dacar CLI or an owner's
+ * ShareAuthority) and labeled by the relation they grant. On create,
+ * share-relation tokens are verified against the pinned owner key and
+ * checked to actually grant this node's identity on the share, so a
+ * mistyped or stale token fails fast at startup instead of producing
+ * jobs that every receiver rejects. Execute tokens are
+ * signature-verified only — the receiving side enforces the command
+ * object.
+ */
+export class ProvisionedCaps {
+  /**
+   * @param {Uint8Array} ownerHash
+   * @param {Uint8Array} salt
+   * @param {Uint8Array} ownerPublicKey 64-byte RNS public key
+   * @param {Uint8Array} identityHash this node's identity hash
+   * @param {{ share?: string|null, caps?: Record<string, string> }} [options]
+   */
+  constructor(ownerHash, salt, ownerPublicKey, identityHash, { share = null, caps = {} } = {}) {
+    this.ownerHash = ownerHash;
+    this._tokens = { ...caps };
+    this._pending = share === null ? null : this._verifyShare(share, salt, ownerPublicKey, identityHash);
+  }
+
+  /**
+   * Construct and (when a share is named) verify the provisions — the
+   * async equivalent of the Python constructor's fail-fast check.
+   *
+   * @param {Uint8Array} ownerHash
+   * @param {Uint8Array} salt
+   * @param {Uint8Array} ownerPublicKey
+   * @param {Uint8Array} identityHash
+   * @param {{ share?: string|null, caps?: Record<string, string> }} [options]
+   * @returns {Promise<ProvisionedCaps>}
+   */
+  static async create(ownerHash, salt, ownerPublicKey, identityHash, options = {}) {
+    const authority = new ProvisionedCaps(ownerHash, salt, ownerPublicKey, identityHash, options);
+    if (authority._pending) await authority._pending;
+    return authority;
+  }
+
+  /** @param {string} share @returns {Promise<void>} */
+  async _verifyShare(share, salt, ownerPublicKey, identityHash) {
+    const policy = new SharePolicy(this.ownerHash, salt, ownerPublicKey);
+    for (const relation of [RELATION_READ, RELATION_WRITE]) {
+      const token = this._tokens[relation];
+      if (!token) continue;
+      try {
+        await policy.authorizeObject(shareObject(share), relation, token, identityHash);
+      } catch (error) {
+        throw new Error(
+          `provisioned ${relation} cap does not grant this node on ${share}: ${error.message}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Return the provisioned token for `relation` (interface twin of
+   * `ShareAuthority.mint`).
+   *
+   * @param {string} relation
+   * @returns {Promise<string>}
+   */
+  async mint(relation) {
+    return this._grant(relation);
+  }
+
+  /**
+   * Return the provisioned token for `relation` (interface twin of
+   * `ShareAuthority.mintGrant`).
+   *
+   * @param {string} _objectId
+   * @param {string} relation
+   * @returns {Promise<string>}
+   */
+  async mintGrant(_objectId, relation) {
+    return this._grant(relation);
+  }
+
+  /**
+   * Return the provisioned `execute` token (interface twin of
+   * `ShareAuthority.mintCommand`).
+   *
+   * @param {string} _cmd
+   * @returns {Promise<string>}
+   */
+  async mintCommand(_cmd) {
+    return this._grant(RELATION_EXECUTE);
+  }
+
+  /** @param {string} relation @returns {string} */
+  _grant(relation) {
+    const token = this._tokens[relation];
+    if (!token) throw new Error(`no provisioned ${relation} cap for this node`);
+    return token;
   }
 }

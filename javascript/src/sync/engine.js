@@ -92,13 +92,31 @@ export class SyncEngine {
    * @param {string} root
    * @param {import('../fs/node.js').FS} fs
    * @param {number|(() => number)} [now]
+   * @param {{ persistPath?: string|null }} [options] when set, `persist()`
+   *        atomically writes the index to this path after changes (the
+   *        daemon reloads it on boot so restarts don't re-version files)
    */
-  constructor(index, root, fs, now) {
+  constructor(index, root, fs, now, { persistPath = null } = {}) {
     this.index = index;
     this.root = root;
     this.fs = fs;
     this.scanner = new ShareScanner(index, root, fs, now);
     this._now = now;
+    this.persistPath = persistPath;
+  }
+
+  /**
+   * Atomically write the index to `persistPath`, when configured
+   * (mirrors python/rrcp/sync/engine.py persist).
+   *
+   * @returns {Promise<void>}
+   */
+  async persist() {
+    if (this.persistPath === null) return;
+    const data = new TextEncoder().encode(this.index.serialize());
+    const staging = `${this.persistPath}.tmp`;
+    await this.fs.writeFile(staging, data);
+    await this.fs.rename(staging, this.persistPath);
   }
 
   /** @returns {Promise<ScanResult>} */

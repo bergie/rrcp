@@ -9,7 +9,8 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "src"
+    "src",
+    "bin"
   ],
   "scripts": {
     "test": "node --test --test-isolation=none --test-force-exit test/*.test.js",
@@ -40,5 +41,11 @@
     "@reticulum/core": "^0.10.0",
     "@reticulum/dacar": "^1.6.1",
     "@reticulum/node": "^0.10.0"
+  },
+  "bin": {
+    "rrcp": "bin/rrcp.js",
+    "rrcpd": "bin/rrcpd.js",
+    "rrcp-gateway": "bin/rrcp-gateway.js",
+    "rrcp-provision": "bin/rrcp-provision.js"
   }
 }
