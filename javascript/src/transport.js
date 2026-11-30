@@ -146,18 +146,20 @@ export class Transport {
 
   /**
    * Open a link to a peer announced destination (§4.1). The peer's
-   * identity is recalled from the local announce table and the outbound
-   * destination rebuilt with the same app name/aspect.
+   * identity is recalled from the local announce table — by the
+   * destination hash (the `--peer` value, default) when known, falling
+   * back to an identity-hash recall — and the outbound destination
+   * rebuilt with the same app name/aspect.
    *
    * @param {Uint8Array} peerIdentityHash the peer's 16-byte identity hash
+   *        or transport destination hash
    * @param {{ timeoutMs?: number }} [options]
    * @returns {Promise<any>} the active link
    */
   async connect(peerIdentityHash, { timeoutMs = 30000 } = {}) {
-    const remoteIdentity = await this.rns.transport.recallIdentity(
-      peerIdentityHash,
-      true,
-    );
+    const remoteIdentity =
+      (await this.rns.transport.recallIdentity(peerIdentityHash)) ??
+      (await this.rns.transport.recallIdentity(peerIdentityHash, true));
     if (!remoteIdentity) {
       throw new Error(
         `no announced identity known for ${bytesToHex(peerIdentityHash)}`,
@@ -211,7 +213,14 @@ export class Transport {
 
   /** @private @param {any} link @returns {Uint8Array|null} */
   _senderHash(link) {
-    return link?.remoteIdentity?.identityHash ?? null;
+    // Responder side: the peer attested via LINKIDENTIFY (link.identify).
+    // Initiator side: the link was established to `destination.identity`,
+    // so resources and responses over it come from that identity.
+    return (
+      link?.remoteIdentity?.identityHash ??
+      link?.destination?.identity?.identityHash ??
+      null
+    );
   }
 
   /**

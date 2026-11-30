@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { Reticulum, setLogLevel } from "@reticulum/core";
-import { FileStorageAdapter, TCPClientInterface } from "@reticulum/node";
+import { FileStorageAdapter } from "@reticulum/node";
 import {
   ownerHashFromPublicKey,
   parseCaps,
@@ -33,6 +33,7 @@ import { Transport } from "../transport.js";
 import { makeRssFetchHandler } from "../commands/rss.js";
 import { bytesToHex, hexToBytes, isHex, CliError, parseArgs } from "./args.js";
 import { loadIdentityFile } from "./identity.js";
+import { attachInterfaces } from "./interfaces.js";
 import { ShareMount } from "./mount.js";
 import { resolveOwner } from "./owner.js";
 
@@ -55,6 +56,8 @@ export async function main(argv = process.argv.slice(2)) {
       "rns-config": { type: "string" },
       command: { type: "string", repeat: true },
       tcp: { type: "string", repeat: true },
+      "tcp-listen": { type: "string", repeat: true },
+      "no-stamps": { type: "boolean" },
     });
     const options = { share: "notes", ...parsed.values };
     validate(options, parsed);
@@ -122,11 +125,18 @@ function validate(options, parsed) {
  * }>}
  */
 async function buildGateway(options, parsed) {
-  setLogLevel("error");
+  setLogLevel(process.env.RRCP_LOG_LEVEL ?? "error");
   const rnsDir = options["rns-config"]
     ? String(options["rns-config"])
     : join(os.homedir(), ".reticulum", "storage");
-  const rns = new Reticulum({ storageAdapter: new FileStorageAdapter(rnsDir) });
+  const rns = new Reticulum({
+    storageAdapter: new FileStorageAdapter(rnsDir),
+    logLevel: process.env.RRCP_LOG_LEVEL ?? "error",
+  });
+  await attachInterfaces(rns, {
+    tcp: parsed.collect.tcp ?? [],
+    tcpListen: parsed.collect["tcp-listen"] ?? [],
+  });
 
   const spool = new Spool(String(options.spool));
   const identity = await loadIdentityFile(String(options.identity));
@@ -191,7 +201,13 @@ async function buildGateway(options, parsed) {
   const { ownerHash, ownerPublicKey } = await resolveOwner(options);
   const policy = new SharePolicy(ownerHash, salt, ownerPublicKey);
   const dispatcher = new Dispatcher(spool, policy, handlers);
-  const transport = await Transport.create({ identity, spool, dispatcher, rns });
+  const transport = await Transport.create({
+    identity,
+    spool,
+    dispatcher,
+    rns,
+    stamps: !options["no-stamps"],
+  });
   const peerHash = options.peer ? hexToBytes(String(options.peer)) : null;
   return { spool, transport, identity, peerHash };
 }
@@ -202,12 +218,6 @@ async function buildGateway(options, parsed) {
  */
 async function runGateway(options, parsed) {
   const { spool, transport, peerHash } = await buildGateway(options, parsed);
-  for (const target of parsed.collect.tcp ?? []) {
-    const [host, port] = target.split(":");
-    const tcp = new TCPClientInterface({ host, port: Number(port) });
-    await tcp.connect();
-    transport.rns.addInterface(tcp, true);
-  }
   await transport.announce();
   process.stderr.write(
     `rrcp-gateway: announcing ${bytesToHex(transport.destinationHash)}\n`,

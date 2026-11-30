@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { Reticulum, setLogLevel } from "@reticulum/core";
-import { FileStorageAdapter, TCPClientInterface } from "@reticulum/node";
+import { FileStorageAdapter } from "@reticulum/node";
 
 import {
   ProvisionedCaps,
@@ -36,6 +36,7 @@ import { Transport } from "../transport.js";
 import { bytesToHex, hexToBytes, isHex, CliError, parseArgs, withDefaults } from "./args.js";
 import { resolveOwner } from "./owner.js";
 import { loadIdentityFile } from "./identity.js";
+import { attachInterfaces } from "./interfaces.js";
 import { ShareMount } from "./mount.js";
 import { parseShareConfig } from "./shares.js";
 
@@ -64,6 +65,8 @@ export async function main(argv = process.argv.slice(2)) {
       "max-file-bytes": { type: "number" },
       interval: { type: "number" },
       tcp: { type: "string", repeat: true },
+      "tcp-listen": { type: "string", repeat: true },
+      "no-stamps": { type: "boolean" },
       quiet: { type: "boolean" },
     });
     const options = withDefaults(parsed.values, {
@@ -136,16 +139,23 @@ async function validateAndRun(options, parsed) {
  * @param {{ collect: Record<string, string[]>, rest: string[] }} parsed
  */
 async function runDaemon(options, parsed) {
-  setLogLevel("error");
+  setLogLevel(process.env.RRCP_LOG_LEVEL ?? "error");
   const rnsDir = options["rns-config"]
     ? String(options["rns-config"])
     : join(os.homedir(), ".reticulum", "storage");
-  const rns = new Reticulum({ storageAdapter: new FileStorageAdapter(rnsDir) });
+  const rns = new Reticulum({
+    storageAdapter: new FileStorageAdapter(rnsDir),
+    logLevel: process.env.RRCP_LOG_LEVEL ?? "error",
+  });
 
   const identity = await loadIdentityFile(String(options.identity));
   if (identity === null) {
     throw new CliError(`cannot load RNS identity file: ${options.identity}`);
   }
+  await attachInterfaces(rns, {
+    tcp: parsed.collect.tcp ?? [],
+    tcpListen: parsed.collect["tcp-listen"] ?? [],
+  });
 
   const spool = new Spool(String(options.spool));
   const mounts = await buildMounts(options, spool, identity.identityHash, parsed.collect.cap ?? []);
@@ -163,13 +173,8 @@ async function runDaemon(options, parsed) {
     spool,
     dispatcher,
     rns,
+    stamps: !options["no-stamps"],
   });
-  for (const target of parsed.collect.tcp ?? []) {
-    const [host, port] = target.split(":");
-    const tcp = new TCPClientInterface({ host, port: Number(port) });
-    await tcp.connect();
-    rns.addInterface(tcp, true);
-  }
   await transport.announce();
   process.stderr.write(`rrcpd: announcing ${bytesToHex(transport.destinationHash)}\n`);
 

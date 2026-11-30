@@ -21,6 +21,13 @@
 
 ### Fixed
 
+- Live CLI integration test: the real `rrcp-gateway`, `rrcpd`, and `rrcp` executables now talk RNS over a TCP loopback in CI — the requester's rrcpd enqueues an `rss-fetch` job via the `rrcp` CLI, the gateway fetches a local HTTP feed and replies with a sync-delta, the note lands in the requester's share, per-URL seen-state deduplicates a repeated fetch, and both xferlogs account the exchange. This exercises the JS gateway's live RNS path that previously had only argument-validation smoketests.
+- `rrcpd` and `rrcp-gateway` gain `--tcp-listen [host:]port` (accept inbound RNS links; reticulum-js has no interface-config reader, so interfaces are attached explicitly instead of via configdir discovery), `--no-stamps` (opt out of RNS 1.6 announce proof-of-work for test/CI or pre-1.6 peers), and honor `RRCP_LOG_LEVEL` for RNS diagnostics.
+
+### Fixed
+
+- The JavaScript `Transport.connect` now recalls the peer by transport destination hash (the `--peer` value the provisioning docs tell operators to use) with an identity-hash fallback; previously only an identity hash recalled, so daemon dialing never found the peer.
+- Initiator-side link attribution: the JS transport's sender hash now falls back to the link's destination identity when the responder never sent LINKIDENTIFY. Previously every job arriving back over a JS-initiated link was rejected as `unauthenticated-sender` — reticulum-js only records `remoteIdentity` on the responder side, unlike Python RNS which derives it from the link establishment.
 - `rss-fetch`: concurrent jobs for the same URL race the per-URL seen-state save — both handlers staged to the same `.tmp` path, so the first rename moved the staging file out from under the second and the job died with `handler-error` (surfaced live by the gateway demo). Staging names are now unique per save, in both implementations.
 - The JavaScript transport's `rrcp.transport` destination-hash derivation called an undefined `hexToBytes` helper — any drain or `/rrcp/exec` request over a link with an attested remote identity threw a `ReferenceError`, silently swallowed by drain's catch-all handler, so destination-aware job routing silently degraded to broadcasting. The helper is now defined (the same inline implementation the other JS modules carry).
 

@@ -7,3 +7,4 @@ node_modules/
 coverage/
 .pio/
 .deps/
+.DS_Store
