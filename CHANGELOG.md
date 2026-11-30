@@ -17,6 +17,7 @@
 ### Changed
 
 - All CLIs now validate `--salt` as exactly 32 bytes (64 hex chars). Previously any hex was accepted and a wrong-length salt crashed later with an unhandled traceback when minting or verifying caps.
+- Contained handler failures are no longer silent: the dispatcher logs each rejected-by-exception job to stderr with its id, command, and exception summary (both implementations). Previously an unlogged handler failure was undiagnosable on a headless node.
 
 ### Fixed
 

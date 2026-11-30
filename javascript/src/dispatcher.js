@@ -340,7 +340,13 @@ export class Dispatcher {
     const context = { senderHash, senderDestinationHash };
     try {
       await handler(envelope, args, context);
-    } catch {
+    } catch (error) {
+      // contained, but never silent: an unlogged handler failure is
+      // undiagnosable on a headless node; stderr may be absent in a
+      // browser, so the sink is optional
+      globalThis.process?.stderr?.write(
+        `rrcpd: handler ${cmd} failed on job ${envelope.id}: ${error?.stack ?? error}\n`,
+      );
       return { status: "rejected", reason: "handler-error" };
     }
 

@@ -9,8 +9,10 @@ run, and share-scoped commands are rejected without a valid capability.
 
 import hashlib
 import os
+import sys
 import threading
 import time
+import traceback
 
 from .auth import AuthorizationError, authorization_target
 from .envelope import MAX_ENVELOPE_BYTES
@@ -259,6 +261,12 @@ class Dispatcher:
         try:
             handler(envelope, args, context)
         except Exception:  # pylint: disable=broad-except
+            # contained, but never silent: an unlogged handler failure is
+            # undiagnosable on a headless node
+            sys.stderr.write(
+                f"rrcpd: handler {cmd} failed on job {envelope.id}: "
+                f"{traceback.format_exc(limit=0)}\n"
+            )
             return "rejected", "handler-error"
 
         # 5. Commit: mark seen so replays are caught.
