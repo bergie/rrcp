@@ -31,6 +31,15 @@ import { RELATION_WRITE } from "../auth.js";
 import { Envelope } from "../envelope.js";
 import { DeltaWriter } from "../sync/delta.js";
 
+/** @param {string} hex @returns {Uint8Array} */
+function hexToBytes(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
 export const DEFAULT_MAX_ITEMS = 20;
 export const FETCH_TIMEOUT_SECONDS = 20;
 export const USER_AGENT = "rrcp-gateway/0.1 (+https://github.com/bergie/rrcp)";
@@ -393,9 +402,15 @@ class State {
 
   /** @returns {Promise<void>} */
   async save() {
-    const staging = `${this.path}.tmp`;
-    await writeFile(staging, JSON.stringify(this.data));
-    await rename(staging, this.path);
+    // concurrent rss-fetch jobs for the same URL share this State; a
+    // shared `.tmp` staging path would race the rename (ENOENT), so
+    // stage under a unique name and serialize saves per instance
+    this._saving = (this._saving ?? Promise.resolve()).then(async () => {
+      const staging = `${this.path}.${globalThis.crypto.randomUUID()}.tmp`;
+      await this.io.writeFile(staging, new TextEncoder().encode(JSON.stringify(this.data)));
+      await this.io.rename(staging, this.path);
+    });
+    await this._saving;
   }
 }
 

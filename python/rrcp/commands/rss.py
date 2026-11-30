@@ -227,7 +227,10 @@ class _State:
         self._data["seen"] = seen[-SEEN_STATE_LIMIT:]
 
     def save(self):
-        staging = self.path + ".tmp"
+        # concurrent rss-fetch jobs for the same URL share this State; a
+        # shared ``.tmp`` staging path would race the rename (ENOENT), so
+        # stage under a unique name and serialize saves per instance
+        staging = f"{self.path}.{uuid.uuid4().hex}.tmp"
         with open(staging, "w") as handle:
             json.dump(self._data, handle)
         os.replace(staging, self.path)

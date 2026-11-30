@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- `rss-fetch`: concurrent jobs for the same URL race the per-URL seen-state save — both handlers staged to the same `.tmp` path, so the first rename moved the staging file out from under the second and the job died with `handler-error` (surfaced live by the gateway demo). Staging names are now unique per save, in both implementations.
 - The JavaScript transport's `rrcp.transport` destination-hash derivation called an undefined `hexToBytes` helper — any drain or `/rrcp/exec` request over a link with an attested remote identity threw a `ReferenceError`, silently swallowed by drain's catch-all handler, so destination-aware job routing silently degraded to broadcasting. The helper is now defined (the same inline implementation the other JS modules carry).
 
 ## [0.1.0] - 2026-11-28
