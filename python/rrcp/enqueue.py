@@ -12,7 +12,7 @@ import sys
 import time
 import uuid
 
-from . import Envelope
+from . import Envelope, KNOWN_FLAGS
 from .auth import (
     ProvisionedCaps,
     ShareAuthority,
@@ -56,6 +56,14 @@ def build_parser():
     )
     parser.add_argument("--share", help="share name, required for sync-* commands")
     parser.add_argument("--grade", default="A", help="priority grade (default A)")
+    parser.add_argument(
+        "--flag",
+        action="append",
+        default=[],
+        metavar="FLAG",
+        help="DTN flag to set (repeat: custody, report-deliv, report-del);"
+        " custody makes the stick/peer trip retain the job until a CCS ack",
+    )
     parser.add_argument("--ttl", type=int, default=604800, help="job lifetime seconds")
     return parser
 
@@ -75,6 +83,9 @@ def main(argv=None):
         parser.error("--salt and --peer must be hex")
     if len(peer_hash) != 16:
         parser.error("--peer must be a 32-hex-char transport destination hash")
+    unknown_flags = [flag for flag in args.flag if flag not in KNOWN_FLAGS]
+    if unknown_flags:
+        parser.error(f"unknown --flag: {', '.join(unknown_flags)}")
     if args.owner_public_key:
         try:
             owner_public_key = bytes.fromhex(args.owner_public_key)
@@ -132,20 +143,21 @@ def main(argv=None):
     cap = authority.mint_grant(object_id, relation, identity.hash)
 
     spool = Spool(args.spool)
-    envelope = Envelope(
-        {
-            "v": "1",
-            "id": uuid.uuid4().hex[:8],
-            "grade": args.grade,
-            "src": identity.hash.hex(),
-            "dst": peer_hash.hex(),
-            "created": str(int(time.time())),
-            "ttl": str(args.ttl),
-            "cmd": args.cmd,
-            "args": " ".join(f"{key}={value}" for key, value in sorted(job_args.items())),
-            "cap": cap,
-        }
-    )
+    fields = {
+        "v": "1",
+        "id": uuid.uuid4().hex[:8],
+        "grade": args.grade,
+        "src": identity.hash.hex(),
+        "dst": peer_hash.hex(),
+        "created": str(int(time.time())),
+        "ttl": str(args.ttl),
+        "cmd": args.cmd,
+        "args": " ".join(f"{key}={value}" for key, value in sorted(job_args.items())),
+        "cap": cap,
+    }
+    if args.flag:
+        fields["flags"] = ",".join(args.flag)
+    envelope = Envelope(fields)
     spool.enqueue(envelope)
     print(f"queued {envelope.filename}")
     return 0

@@ -50,4 +50,12 @@ export {
   STANDARD_GRADES,
 } from "./grades.js";
 export { sha256Hex } from "./sha256.js";
+export {
+  Exchange,
+  inDir,
+  ledgerDir,
+  LoadResult,
+  stagingDir,
+  UnloadResult,
+} from "./sneakernet.js";
 export { SEEN_HORIZON_SECONDS, Spool, SpoolError } from "./spool.js";

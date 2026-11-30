@@ -140,7 +140,16 @@ When a job carries `flags=custody`:
 
 ### 4.3 Sneakernet & LXMF Paper CLAs
 
-- **Sneakernet CLA:** Copying `.rrcp` files onto removable media (`<mount>/rrcp/in/`) allows an offline host to ingest them directly into `rx/` after verifying `sha256` and `cap`.
+- **Sneakernet CLA:** Removable media (USB stick, microSD) acts as a dumb courier between nodes that share no network. Because a stick written by one implementation must be ingestible by any other, the media layout is part of the interchange format:
+
+  ```text
+  <mount>/rrcp/
+  ├── in/          # envelopes addressed to nodes down-route
+  ├── tmp/         # staging for atomic rename() onto in/
+  └── delivered/   # zero-byte ingest ledger, named by envelope sha256
+  ```
+
+  A mount operation runs in two phases. **Unload:** the mounting node consumes every `in/` envelope addressed to one of its own destination hashes (identity or transport destination), ingesting it into `rx/` after `sha256` and ingest-bound verification, marking `delivered/<digest>`, and removing the file; envelopes addressed elsewhere stay for later hops on a multi-drop route; expired envelopes are deleted (§3.1); junk is consumed un-read. The §5 dispatcher then runs with `bearer=sneakernet` — a self-attested physical-media bearer, so the `cap` token is the entire security model. **Load:** the node drains eligible `tx/` jobs onto `in/` under its §4.1 policy tuple (`max_grade`, media budget), skipping jobs already in the receiver's `delivered/` ledger and jobs expiring before courier ETA. Custody-flagged jobs move to `custody/` until the CCS returns on a later trip (§4.2); unflagged jobs are consumed like on any other bearer. `delivered/` markers garbage-collect by mtime with the `seen/` horizon (§5). Reply jobs are addressed to the triggering job's `src`, so sneakernet-addressed envelopes should carry `dst=<peer identity hash>` — the address a peer knows offline.
 - **LXMF Paper CLA:** Jobs under 2 KB with `grade=0` or `grade=A` MAY be sealed via `/sys/factotum` (`proto=lxmf-paper`) into `lxm://` QR codes for optical air-gapped transfer.
 
 ## 5. Execution Dispatcher (`rrcpd`) & Replay Protection

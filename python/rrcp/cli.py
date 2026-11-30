@@ -314,19 +314,30 @@ def build_mounts(args, spool, identity_hash):
     return mounts, owner_hash, owner_public_key
 
 
+def build_core(args, identity_hash):
+    """Wire spool, share mounts, share policy, and dispatcher (§5/§6).
+
+    Shared by the ``rrcpd`` daemon (:func:`build_node`) and the
+    ``rrcp-sneakernet`` CLI: the same Dacar-enforcing handler set, with
+    or without an RNS convergence layer attached.
+    """
+    spool = Spool(args.spool)
+    mounts, owner_hash, owner_public_key = build_mounts(args, spool, identity_hash)
+    salt = bytes.fromhex(args.salt)
+    policy = SharePolicy(owner_hash, salt=salt, owner_public_key=owner_public_key)
+    handlers = build_handlers(mounts, spool, identity_hash)
+    dispatcher = Dispatcher(spool, policy, handlers)
+    return spool, mounts, dispatcher
+
+
 def build_node(args):
     """Wire spool, mounts, dispatcher, and transport from CLI arguments."""
     import RNS
 
     from .transport import Transport
 
-    spool = Spool(args.spool)
     identity = RNS.Identity.from_file(args.identity)
-    mounts, owner_hash, owner_public_key = build_mounts(args, spool, identity.hash)
-    salt = bytes.fromhex(args.salt)
-    policy = SharePolicy(owner_hash, salt=salt, owner_public_key=owner_public_key)
-    handlers = build_handlers(mounts, spool, identity.hash)
-    dispatcher = Dispatcher(spool, policy, handlers)
+    spool, mounts, dispatcher = build_core(args, identity.hash)
     transport = Transport(identity, spool, dispatcher)
     return spool, mounts, dispatcher, transport, identity
 

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Sneakernet convergence layer (§4.3), both implementations: a removable-media mount point (`<mount>/rrcp/`) acts as a dumb courier between nodes that share no network. The media layout is now part of the interchange format (SPEC.md §4.3): `in/` envelopes addressed down-route, `tmp/` staging for atomic `rename()` loads, and a `delivered/` ingest ledger keyed by envelope sha256 that stops a re-inserted stick from re-offering delivered jobs (GC'd by mtime with the `seen/` horizon). The two-phase mount operation unloads envelopes addressed to this node's destination hashes into `rx/` (sha256 and §8 ingest-bound verified, expired deleted per §3.1, junk consumed un-read, multi-drop envelopes left riding), then dispatches with `bearer=sneakernet` — a self-attested physical-media bearer where the Dacar `cap` token is the entire security model — and loads eligible `tx/` jobs under the §4.1 policy tuple: `max_grade`, media budget, receiver's ledger, and a courier-ETA guard that refuses to load jobs expiring mid-trip. Custody-flagged jobs move to `custody/` until the CCS returns on a later trip.
+- `rrcp-sneakernet`, a CLI for one courier visit with `rrcpd`-matching share and authorization wiring: ingest, dispatch, and queue outbound in one command. `--for <peer identity hash>` makes sneakernet endpoints fully standalone — it scans every mounted share and queues each share's changed-content delta plus fresh manifest toward the peer (the daemon-equivalent of a scan interval, done once per trip) before loading, so no `rrcpd` or Reticulum config is needed on either island; reply jobs ride the return trip automatically. Also `--mode sync|load|unload`, `--eta-minutes`, `--max-grade`, `--max-bytes`, and multi-share `--config` support. Verified end to end: two never-connected islands converge through the real CLI alone in four mount operations.
+- `rrcp` enqueue CLI gains `--flag custody|report-deliv|report-del` (validated against §3.1 KNOWN_FLAGS), so irreplaceable sneakernet cargo can opt into §4.2 custody retention.
+- JavaScript port of the sneakernet exchange (`javascript/src/sneakernet.js`, `Exchange` on the injectable FS adapter contract, exported from the package root) with the courier round trip mirrored from the canonical tests: two nodes converge through a stick mount under Dacar enforcement with `bearer=sneakernet` xferlog accounting, plus duplicate-remount dedup, custody retention with ledger skip, and the grade/ETA/budget/foreign-dst/expiry/junk policy suite.
+- docs/sneakernet.md: the sneakernet guide — bandwidth math, the interchange layout, addressing peers by identity hash, a four-mount worked trip between two offline islands, custody semantics, and troubleshooting.
+
 ## [0.1.0] - 2026-11-28
 
 ### Added

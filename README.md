@@ -28,7 +28,7 @@ Both shipped implementations cover the core protocol slice:
 - Execution dispatcher with allowlisted handlers and `xferlog` accounting (§5)
 - RNS Link/Request/Resource convergence-layer transport (§4.1), with cross-language Python↔JavaScript interop tests
 
-The repository-wide guide for two-node `rrcpd` folder sync — provisioning, Dacar namespaces, RNS interfaces, running both sides, and troubleshooting — lives in [`docs/file-sync.md`](docs/file-sync.md).
+The repository-wide guide for two-node `rrcpd` folder sync — provisioning, Dacar namespaces, RNS interfaces, running both sides, and troubleshooting — lives in [`docs/file-sync.md`](docs/file-sync.md). The sneakernet convergence layer (§4.3) — removable media as a bearer, no network or daemons — is covered in [`docs/sneakernet.md`](docs/sneakernet.md).
 
 ## Development
 
