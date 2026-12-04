@@ -1,0 +1,19 @@
+{
+	"name": "Rrcp",
+	"version": "0.1.0",
+	"description": "C++ implementation of RRCP, a delay-tolerant store-and-forward spooling and remote execution protocol for Reticulum, targeting microReticulum-class MCU nodes (ESP32-S3) as well as native platforms",
+	"keywords": "reticulum, rns, spool, uucp, nncp, dtn, mesh, offline, delay-tolerant, embedded, mcu, esp32",
+	"license": "CC0-1.0",
+	"homepage": "https://github.com/bergie/rrcp",
+	"platforms": "espressif32, native",
+	"export": {
+		"include": [
+			"library.json",
+			"platformio.ini",
+			"CMakeLists.txt",
+			"src",
+			"test",
+			"CHANGELOG.md"
+		]
+	}
+}
