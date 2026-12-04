@@ -23,4 +23,13 @@ namespace Rrcp {
 			explicit Error(const std::string& message) : std::runtime_error(message) {}
 	};
 
+	/*
+	A job's ``cap`` token is missing, malformed, or does not authorize it
+	(§3.1, §5) — the Python AuthorizationError.
+	*/
+	class AuthorizationError : public Error {
+		public:
+			explicit AuthorizationError(const std::string& message) : Error(message) {}
+	};
+
 }
