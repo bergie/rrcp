@@ -1,0 +1,10 @@
+share=notes
+root=/notes
+node=tdeck
+seq=42
+max_file_bytes=65536
+ignore=.* *.tmp *.sync-conflict-*
+
+path="My Notes/Zettelkästen ✓.md" sha256=5e5e000000000000000000000000000000000000000000000000000000000000 mtime=1795679500 size=7 ver=tdeck:1 deleted=0
+path=gear/anchor-watch.md sha256=9a1f000000000000000000000000000000000000000000000000000000000000 mtime=1795679000 size=1420 ver=lilleoe:8,tdeck:12 deleted=0
+path=logbook/2026-11-26.md sha256=3c8b000000000000000000000000000000000000000000000000000000000000 mtime=1795679410 size=2890 ver=lilleoe:8,tdeck:13 deleted=0

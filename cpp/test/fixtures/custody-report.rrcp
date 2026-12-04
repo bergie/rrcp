@@ -1,0 +1,12 @@
+v=1
+id=cc000002
+grade=0
+src=4d12e890aabbccdd1122334455667788
+dst=8f3a1c9b2e4d7011aabbccddeeff0011
+created=1795679520
+ttl=604800
+cmd=rrcp-report
+sha256=0e2c40bc5fb76e9688a1b3770ae13c0efd382e296781b1256e6e5a252881480d
+cap=none
+
+job=019a4f12 status=delivered
