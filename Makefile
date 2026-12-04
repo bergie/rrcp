@@ -17,6 +17,7 @@ PYTHON ?= python3
 .PHONY: help install test clean release release-dry
 .PHONY: install-python test-python clean-python
 .PHONY: install-js test-js clean-js
+.PHONY: test-cpp clean-cpp
 .PHONY: release-python release-python-dry
 .PHONY: release-js release-js-dry
 .DEFAULT_GOAL := help
@@ -33,6 +34,7 @@ help: ## Show this help
 	@echo "  test-python      $(PYTHON) -m unittest discover -s tests"
 	@echo "  install-js       npm install"
 	@echo "  test-js          node --test"
+	@echo "  test-cpp         cmake + ctest in cpp/"
 	@echo
 	@echo "  release          publish PyPI + npm"
 	@echo "  release-dry      validate all without uploading"
@@ -41,8 +43,8 @@ help: ## Show this help
 
 # --- aggregators (append new -<lang> targets here) -------------------------
 install: install-python install-js
-test: test-python test-js
-clean: clean-python clean-js
+test: test-python test-js test-cpp
+clean: clean-python clean-js clean-cpp
 
 # --- python (canonical implementation) --------------------------------------
 install-python: ## Install the Python package in editable mode
@@ -64,6 +66,16 @@ test-js: ## Run JavaScript tests
 
 clean-js: ## Remove JavaScript build/test artifacts
 	cd javascript && rm -rf node_modules
+
+# --- cpp (microReticulum-class MCU nodes) -----------------------------------
+# The C++ port is header+source only: native tests run through CMake + Unity,
+# embedded compile checks through PlatformIO (cpp/platformio.ini).
+
+test-cpp: ## Build and run the C++ (native) test suites
+	cd cpp && cmake -B build -S . >/dev/null && cmake --build build -j && ctest --test-dir build --output-on-failure
+
+clean-cpp: ## Remove C++ build/test artifacts
+	rm -rf cpp/build cpp/.pio
 
 # --- release ----------------------------------------------------------------
 # Publish per implementation. Each has a -dry twin that validates packaging
