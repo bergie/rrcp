@@ -55,6 +55,23 @@ namespace RrcpTest {
 		return Rrcp::Bytes(text.begin(), text.end());
 	}
 
+	// Bytes from a lowercase (or uppercase) hex string; aborts the test on
+	// malformed input.
+	inline Rrcp::Bytes hexBytes(const std::string& hex) {
+		Rrcp::Bytes out;
+		TEST_ASSERT_TRUE_MESSAGE(Rrcp::hexToBytes(hex, out), "malformed hex literal");
+		return out;
+	}
+
+	// The standard 16-byte deterministic test peer (bytes(range(3, 19))).
+	inline Rrcp::Bytes peerBytes() {
+		Rrcp::Bytes out;
+		for (int i = 3; i < 19; i++) {
+			out.push_back((uint8_t)i);
+		}
+		return out;
+	}
+
 	// Build a valid minimal envelope field set with the given overrides.
 	inline std::map<std::string, std::string> baseFields() {
 		return {

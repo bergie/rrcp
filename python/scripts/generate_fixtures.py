@@ -118,9 +118,28 @@ def generate(base):
     with open(os.path.join(base, "sync-delta.bin"), "wb") as handle:
         handle.write(writer.getvalue())
 
-    # §3 envelope with a deterministic Dacar cap token
-    owner_identity, _owner_hash = _owner()
+    # §3.1 capability grant — everything a C++/JS SharePolicy needs to
+    # verify and authorize the token, plus the owner key material so a
+    # port can re-mint and compare byte-identity (deterministic Ed25519 +
+    # fixed HLC clock make the token reproducible)
+    owner_identity, owner_hash = _owner()
     authority = ShareAuthority("notes", owner_identity, salt=SALT, clock=_FixedClock())
+    grant = {
+        "salt": SALT.hex(),
+        "owner_private_key": owner_identity.sig_prv.private_bytes().hex(),
+        "owner_public_key": owner_identity.sig_pub_bytes.hex(),
+        "owner_public_key_full": owner_identity.get_public_key().hex(),
+        "owner_hash": owner_hash.hex(),
+        "grantee": PEER.hex(),
+        "object": "rrcp:sync:notes",
+        "relation": RELATION_WRITE,
+        "token": authority.mint(RELATION_WRITE, PEER),
+    }
+    with open(os.path.join(base, "cap-grant.txt"), "w") as handle:
+        for key, value in grant.items():
+            handle.write(f"{key}={value}\n")
+
+    # §3 envelope with the same deterministic Dacar cap token
     envelope = Envelope(
         {
             "v": "1",
