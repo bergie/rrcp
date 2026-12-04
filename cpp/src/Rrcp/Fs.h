@@ -68,6 +68,9 @@ namespace Rrcp {
 			// Last modification time of a regular file.
 			virtual time_t mtime(const std::string& path) = 0;
 
+			// Size in bytes of a regular file.
+			virtual size_t fileSize(const std::string& path) = 0;
+
 			// Entry names of a directory, unsorted. Throws when missing.
 			virtual std::vector<std::string> listDir(const std::string& path) = 0;
 

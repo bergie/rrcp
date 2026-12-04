@@ -53,6 +53,10 @@ namespace Rrcp {
 
 			const std::string& root() const { return _root; }
 
+			// The filesystem seam backing this spool (used by the §5
+			// dispatcher for rx/ listing, removal, and xferlog accounting).
+			FileSystem* fs() const { return _fs; }
+
 			// Stage *envelope* under tmp/ and atomically move it into tx/.
 			// Returns the queued file path. Throws Rrcp::Error if a job with
 			// the same filename is already queued.

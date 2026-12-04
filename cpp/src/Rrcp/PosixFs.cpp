@@ -180,6 +180,14 @@ namespace Rrcp {
 		return info.st_mtime;
 	}
 
+	size_t PosixFs::fileSize(const std::string& path) {
+		struct stat info;
+		if (stat(path.c_str(), &info) != 0) {
+			throw Error(errnoMessage("stat", path));
+		}
+		return size_t(info.st_size);
+	}
+
 	std::vector<std::string> PosixFs::listDir(const std::string& path) {
 		DIR* dir = opendir(path.c_str());
 		if (dir == nullptr) {

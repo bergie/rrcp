@@ -26,6 +26,8 @@ namespace Rrcp {
 			void rename(const std::string& from, const std::string& to) override;
 			void remove(const std::string& path) override;
 			time_t mtime(const std::string& path) override;
+
+			size_t fileSize(const std::string& path) override;
 			std::vector<std::string> listDir(const std::string& path) override;
 			void fsyncDir(const std::string& path) override;
 			bool isSymlink(const std::string& path) override;
