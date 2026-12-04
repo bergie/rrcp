@@ -19,12 +19,48 @@ endif()
 # -----------------------------------------------------------------------------
 option(RRCP_BUILD_TESTS "Build Unity test suites under test/" ON)
 
+# Dacar (§3.1/§5 capability enforcement) resolves through the sibling
+# checkout by default; override RRCP_DACAR_SOURCE_DIR to fetch from GitHub.
+set(RRCP_DACAR_SOURCE_DIR "" CACHE PATH "Local Dacar C++ checkout (default: sibling ../dacar/cpp)")
+set(RRCP_MICRORETICULUM_SOURCE_DIR "" CACHE PATH "Local microReticulum checkout (default: sibling ../microReticulum)")
+
 # -----------------------------------------------------------------------------
 # Toolchain compatibility
 # -----------------------------------------------------------------------------
 # GCC 15 / libstdc++ 15 dropped transitive <cstdint> includes (the Dacar
 # C++ port carries the same workaround for its pinned dependencies).
 add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-include;cstdint>")
+
+# -----------------------------------------------------------------------------
+# Dacar dependency
+# -----------------------------------------------------------------------------
+# The cap token is a signed Dacar operation (SPEC.md §3.1); authorization
+# resolves through the sibling Dacar C++ library rather than re-porting
+# the verifier/engine stack (work doc #3). Dacar in turn pins
+# microReticulum; prefer a local checkout when one is available so the
+# build works offline.
+if(RRCP_MICRORETICULUM_SOURCE_DIR)
+    set(DACAR_MICRORETICULUM_SOURCE_DIR "${RRCP_MICRORETICULUM_SOURCE_DIR}" CACHE PATH "" FORCE)
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../microReticulum/CMakeLists.txt")
+    set(DACAR_MICRORETICULUM_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../microReticulum" CACHE PATH "" FORCE)
+endif()
+set(DACAR_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+
+include(FetchContent)
+if(RRCP_DACAR_SOURCE_DIR)
+    add_subdirectory("${RRCP_DACAR_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/dacar-build")
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../dacar/cpp/CMakeLists.txt")
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../dacar/cpp" "${CMAKE_BINARY_DIR}/dacar-build")
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../dacar/cpp/CMakeLists.txt")
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../dacar/cpp" "${CMAKE_BINARY_DIR}/dacar-build")
+else()
+    FetchContent_Declare(dacar
+        GIT_REPOSITORY https://github.com/bergie/dacar.git
+        GIT_TAG main
+        SOURCE_SUBDIR cpp
+    )
+    FetchContent_MakeAvailable(dacar)
+endif()
 
 # -----------------------------------------------------------------------------
 # RRCP library
@@ -40,6 +76,8 @@ set_target_properties(Rrcp PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(Rrcp PUBLIC
     "${PROJECT_SOURCE_DIR}/src"
 )
+
+target_link_libraries(Rrcp PUBLIC Dacar)
 
 target_compile_options(Rrcp PRIVATE
     -Wall
