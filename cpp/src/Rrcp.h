@@ -27,6 +27,7 @@
 #include "Rrcp/Sync/Scanner.h"
 #include "Rrcp/Sync/Engine.h"
 #include "Rrcp/Handlers.h"
+#include "Rrcp/Provisioning.h"
 #include "Rrcp/Sneakernet.h"
 #include "Rrcp/Transport.h"
 #include "Rrcp/Base64.h"
