@@ -9,12 +9,13 @@
 #   make install         install dependencies for every implementation
 #   make test            run tests for every implementation
 #   make clean           remove build/test artifacts
-#   make release         publish PyPI + npm
-#   make release-dry     validate packaging without uploading
+#   make release V=1.8.1 cut a version (tests + bumps + commit)
+#   make publish         publish PyPI + npm
+#   make publish-dry     validate packaging without uploading
 
 PYTHON ?= python3
 
-.PHONY: help install test clean release release-dry
+.PHONY: help install test clean release publish publish-dry
 .PHONY: install-python test-python clean-python
 .PHONY: install-js test-js clean-js
 .PHONY: test-cpp clean-cpp
@@ -36,8 +37,8 @@ help: ## Show this help
 	@echo "  test-js          node --test"
 	@echo "  test-cpp         cmake + ctest in cpp/"
 	@echo
-	@echo "  release          publish PyPI + npm"
-	@echo "  release-dry      validate all without uploading"
+	@echo "  release          cut a version: make release V=1.8.1 (tests + bumps + commit)"
+	@echo "  publish-dry      validate all without uploading"
 	@echo "  release-python   twine upload to PyPI  (release-python-dry validates)"
 	@echo "  release-js       npm publish          (release-js-dry validates)"
 
@@ -81,8 +82,8 @@ clean-cpp: ## Remove C++ build/test artifacts
 # Publish per implementation. Each has a -dry twin that validates packaging
 # (builds artifacts, runs metadata checks) WITHOUT uploading anything.
 #
-#   make release             publish PyPI + npm
-#   make release-dry         validate all without uploading
+#   make release V=1.8.1     cut a version (tests + bumps + commit)
+#   make publish-dry         validate all without uploading
 #
 # Toolchain on PATH: python (-m build, twine), npm.
 #
@@ -100,8 +101,16 @@ clean-cpp: ## Remove C++ build/test artifacts
 NPM_DIST_TAG ?= rc
 NPM_PUBLISH_FLAGS ?= --access public
 
-release: release-python release-js
-release-dry: release-python-dry release-js-dry
+publish: release-python release-js
+publish-dry: release-python-dry release-js-dry
+
+release: ## Cut a version: run tests, bump manifests, stamp changelog, commit
+	@if [ -z "$(V)" ]; then \
+		echo "Usage: make release V=1.8.1  (or: node scripts/release.js 1.8.1)"; \
+		exit 1; \
+	fi
+	node scripts/release.js $(V)
+
 
 release-python: ## Build sdist+wheel and upload to PyPI (twine)
 	cd python && rm -rf dist && $(PYTHON) -m build && $(PYTHON) -m twine upload dist/*
