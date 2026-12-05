@@ -39,6 +39,9 @@ namespace Rrcp {
 	// True for an 8-character lowercase-hex job id.
 	bool isValidJobId(const std::string& id);
 
+	// A random 8-character lowercase-hex job id (the envelope id field).
+	std::string randomJobId();
+
 	// True for a 32-character lowercase-hex RNS identity hash.
 	bool isValidHash32(const std::string& hash);
 

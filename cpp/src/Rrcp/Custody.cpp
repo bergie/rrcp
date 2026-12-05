@@ -32,13 +32,20 @@ namespace Rrcp {
 		}
 
 		// Random 8-hex record id (the Python uuid4().hex[:8]).
-		std::string randomJobId() {
+		std::string randomJobIdInternal() {
 			static std::random_device device;
 			char out[9];
 			std::snprintf(out, sizeof(out), "%08x", device() & 0xffffffffu);
 			return std::string(out);
 		}
 
+	}
+
+	std::string randomJobId() {
+		static std::random_device device;
+		char out[9];
+		std::snprintf(out, sizeof(out), "%08x", device() & 0xffffffffu);
+		return std::string(out);
 	}
 
 	bool isValidJobId(const std::string& id) {
@@ -155,7 +162,7 @@ namespace Rrcp {
 	) {
 		std::map<std::string, std::string> fields;
 		fields["v"] = "1";
-		fields["id"] = recordId.empty() ? randomJobId() : recordId;
+		fields["id"] = recordId.empty() ? randomJobIdInternal() : recordId;
 		fields["grade"] = "0";
 		fields["src"] = identityHash;
 		fields["dst"] = dstHash;
