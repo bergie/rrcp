@@ -44,8 +44,14 @@ import { SyncIndex } from "../src/sync/index.js";
 import { Transport } from "../src/transport.js";
 
 const SALT = new Uint8Array(32).map((_, i) => i);
+// File timestamps use a fixed fictional moment so the synced content is
+// deterministic, but envelope `created` stamps must track the real clock:
+// the drain and the peer both evaluate expiry (created + ttl, SPEC §3.1)
+// against the wall clock, and a pinned T0 silently expires once real
+// time passes T0 + TTL (this test suite failed that way in early
+// December 2026 — jobs vanished in purgeExpired before any send).
 const T0 = 1795679000;
-const NOW = T0 + 60;
+const NOW = Math.floor(Date.now() / 1000);
 const PYTHON_DIR = fileURLToPath(new URL("../../python", import.meta.url));
 const NODE_SCRIPT = join(PYTHON_DIR, "tests", "_rrcp_node.py");
 
@@ -172,10 +178,11 @@ test("python-to-javascript folder sync over RNS TCP loopback", async () => {
       logFile,
       join(base, "nodeb-events.log"),
     ],
-    { env: childEnv, stdio: ["ignore", "ignore", "pipe"] },
+    { env: childEnv, stdio: ["ignore", "pipe", "pipe"] },
   );
   const childErr = [];
   child.stderr.on("data", (chunk) => childErr.push(chunk));
+  child.stdout.on("data", (chunk) => childErr.push(chunk));
   let rns = null;
   try {
     assert.ok(
@@ -313,6 +320,7 @@ test("python-to-javascript folder sync over RNS TCP loopback", async () => {
     const log = await readFile(logFile, "utf-8");
     assert.ok(log.includes("delta written=['gear/anchor-watch.md']"));
   } finally {
+    await rns?.stop?.().catch(() => {});
     child.kill("SIGTERM");
     await new Promise((resolve) => setTimeout(resolve, 300));
     if (child.exitCode === null) child.kill("SIGKILL");

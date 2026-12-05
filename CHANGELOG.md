@@ -39,6 +39,8 @@
 
 ### Fixed
 
+- The JS transport's drain now coalesces concurrent runs (the RNS link callback and the daemon loop both drain), which could otherwise unlink a queued job between `jobs()` listing and read and crash the dispatcher with ENOENT; `Spool.jobs()` also tolerates job files vanishing mid-listing so concurrent consumers race harmlessly.
+- The python-to-javascript interop test created envelopes with a clock pinned to the fictional test window but evaluated expiry against the real one — once real time passed the pinned `created + ttl` (2026-12-05) the drain's `purgeExpired` silently discarded both jobs and the test failed as "peer share never received the synced file". Envelope stamps now track the real clock; only file mtimes stay pinned. The test also stops the Reticulum instance on teardown instead of holding the event loop for the runner's full timeout.
 - Bulk jobs now travel as uncompressed RNS Resources: microReticulum-class MCU nodes cannot decompress bz2, so the Python CLA's default auto-compression would strand a bulk job on the constrained tier (surfaced live by the python-to-C++ interop test — the C++ node rejected the resource as unsupported-compressed). Wire format is byte-exact again; no protocol change (compression was always an RNS-level optimization, not part of RRCP).
 - The RNS transport integration test pinned its dispatcher clock but not the transport's, so purge-in-drain expired every queued job once the real clock drifted past the fictional TTL window (2026-12-03 onward). The transport clock is now pinned alongside the dispatcher's.
 
