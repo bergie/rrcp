@@ -30,7 +30,7 @@ namespace Rrcp {
 		}
 
 		// Routable destination for a reply to *envelope*, when known.
-		std::string senderDestination(const Envelope& envelope, const HandlerContext& context) {
+		std::string senderDestination(const Envelope& envelope, HandlerContext& context) {
 			if (!context.senderDestinationHash.empty()) {
 				return bytesToHex(context.senderDestinationHash);
 			}
@@ -107,7 +107,7 @@ namespace Rrcp {
 		handlers["sync-manifest"] = [&mounts, &spool, identityHash, ttl, now](
 			const Envelope& envelope,
 			const std::map<std::string, std::string>& args,
-			const HandlerContext& context
+			HandlerContext& context
 		) {
 			const ShareMount& mount = mountFor(mounts, args);
 			ManifestDecision decision = mount.engine->receiveManifest(envelope.payload);
@@ -141,7 +141,7 @@ namespace Rrcp {
 		handlers["sync-pull"] = [&mounts, &spool, identityHash, ttl, now](
 			const Envelope& envelope,
 			const std::map<std::string, std::string>& args,
-			const HandlerContext& context
+			HandlerContext& context
 		) {
 			const ShareMount& mount = mountFor(mounts, args);
 			std::vector<std::string> paths;
@@ -170,7 +170,7 @@ namespace Rrcp {
 		handlers["sync-delta"] = [&mounts](
 			const Envelope& envelope,
 			const std::map<std::string, std::string>& args,
-			const HandlerContext&
+			HandlerContext&
 		) {
 			const ShareMount& mount = mountFor(mounts, args);
 			mount.engine->applyDelta(envelope.payload);
@@ -179,7 +179,7 @@ namespace Rrcp {
 		handlers["rrcp-ccs"] = [&spool](
 			const Envelope& envelope,
 			const std::map<std::string, std::string>&,
-			const HandlerContext& context
+			HandlerContext& context
 		) {
 			// Reconcile our ``custody/`` queue against a received CCS (§4.2).
 			//
@@ -216,7 +216,7 @@ namespace Rrcp {
 		handlers["rrcp-report"] = [](
 			const Envelope&,
 			const std::map<std::string, std::string>&,
-			const HandlerContext&
+			HandlerContext&
 		) {
 			// Accept a disposition report (§3.1). The dispatcher's xferlog
 			// already accounts the record; nothing further to do.
@@ -311,7 +311,7 @@ namespace Rrcp {
 		return [policy, localIdentity, resolver](
 			const Envelope& envelope,
 			const std::map<std::string, std::string>& args,
-			const HandlerContext& context
+			HandlerContext& context
 		) {
 			(void)args;
 			(void)context;
@@ -321,6 +321,13 @@ namespace Rrcp {
 			} catch (const PaperError&) {
 				throw CommandRejected("unseal-failed");
 			}
+			// §5 receipt, §9.1: the unsealed contents surface on the
+			// receipt regardless of dispatch outcome, so hosts whose
+			// policy store lives above the dispatcher (e.g. a graph-owned
+			// Dacar store) can apply the same verified operations
+			context.paperTitle = unsealed.title;
+			context.paperSource = unsealed.sourceHash;
+			context.paperContent = unsealed.content;
 			if (unsealed.title == TITLE_DACAR_DELTA) {
 				applyDelta(*policy, unsealed.content);
 				return;

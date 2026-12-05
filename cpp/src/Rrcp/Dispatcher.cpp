@@ -116,6 +116,9 @@ namespace Rrcp {
 		Envelope envelope;
 		std::string status;
 		std::string reason;
+		std::string paperTitle;
+		Bytes paperSource;
+		Bytes paperContent;
 		if (size > MAX_ENVELOPE_BYTES) {
 			// files can land in rx/ past the ingest bound only via a
 			// lenient sneakernet drop (§4.3); consume them without reading
@@ -135,9 +138,15 @@ namespace Rrcp {
 				status = "rejected";
 				reason = "malformed-envelope";
 			} else {
+				HandlerContext context;
+				context.senderHash = senderHash;
+				context.senderDestinationHash = senderDestinationHash;
 				std::tie(status, reason) = run(
-					envelope, path, stamp, bearer, senderHash, senderDestinationHash
+					envelope, path, stamp, bearer, senderHash, senderDestinationHash, context
 				);
+				paperTitle = context.paperTitle;
+				paperSource = context.paperSource;
+				paperContent = context.paperContent;
 				// every terminal state consumes the job from rx/
 				_spool->fs()->remove(path);
 			}
@@ -170,6 +179,9 @@ namespace Rrcp {
 		receipt.reportDelivery = envelope.hasFlag("report-deliv");
 		receipt.reportDeletion = envelope.hasFlag("report-del");
 		receipt.senderDestinationHash = senderDestinationHash;
+		receipt.paperTitle = paperTitle;
+		receipt.paperSource = paperSource;
+		receipt.paperContent = paperContent;
 		return receipt;
 	}
 
@@ -179,7 +191,8 @@ namespace Rrcp {
 		int64_t now,
 		const std::string& bearer,
 		Bytes& senderHash,
-		const Bytes& senderDestinationHash
+		const Bytes& senderDestinationHash,
+		HandlerContext& context
 	) {
 		(void)path;
 		// Replay marker: digest over the FULL serialized envelope, not just
@@ -247,9 +260,6 @@ namespace Rrcp {
 		}
 
 		// 4. Allowlisted handler execution; handler failures are contained.
-		HandlerContext context;
-		context.senderHash = senderHash;
-		context.senderDestinationHash = senderDestinationHash;
 		try {
 			handlerEntry->second(envelope, args, context);
 		} catch (const CommandRejected& rejection) {

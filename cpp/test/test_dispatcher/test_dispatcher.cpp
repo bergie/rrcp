@@ -12,6 +12,8 @@
 
 #include "TestUtil.h"
 
+#include <Dacar/Operation.h>
+
 namespace {
 
 	Rrcp::Bytes SALT;
@@ -316,9 +318,20 @@ void test_lxm_handler_merges_verified_delta(void) {
 	));
 	std::vector<Rrcp::Receipt> receipts = fixture->dispatch("sneakernet", senderHash);
 	TEST_ASSERT_EQUAL_STRING("delivered", receipts[0].status.c_str());
-	TEST_ASSERT_TRUE(fixture->policy->engine().evaluate(
-		Rrcp::shareObject("notes"), Rrcp::RELATION_WRITE, grantee
+	TEST_ASSERT_TRUE(fixture->policy->engine()->evaluate(
+		Rrcp::shareObject("notes"), Rrcp::RELATION_WRITE, Rrcp::toRns(grantee)
 	));
+	// §5 receipt, §9.1: the unsealed paper surfaces on the receipt so
+	// hosts whose policy store lives above the dispatcher can apply the
+	// same verified operations themselves
+	TEST_ASSERT_EQUAL_STRING(Rrcp::TITLE_DACAR_DELTA, receipts[0].paperTitle.c_str());
+	TEST_ASSERT_EQUAL_HEX8_ARRAY(
+		senderHash.data(), receipts[0].paperSource.data(), senderHash.size()
+	);
+	TEST_ASSERT_TRUE(receipts[0].paperContent.size() > 0);
+	// the plaintext content IS the delta operation payload
+	Dacar::Operation decoded = Dacar::Operation::from_payload(Rrcp::toRns(receipts[0].paperContent));
+	TEST_ASSERT_EQUAL(Dacar::Action::GRANT, decoded.action());
 }
 
 void test_lxm_revocation_after_grant_wins(void) {
@@ -377,8 +390,8 @@ void test_lxm_revocation_after_grant_wins(void) {
 	));
 	std::vector<Rrcp::Receipt> receipts = fixture->dispatch("sneakernet", senderHash);
 	TEST_ASSERT_EQUAL_STRING("delivered", receipts[0].status.c_str());
-	TEST_ASSERT_FALSE(fixture->policy->engine().evaluate(
-		Rrcp::shareObject("notes"), Rrcp::RELATION_WRITE, grantee
+	TEST_ASSERT_FALSE(fixture->policy->engine()->evaluate(
+		Rrcp::shareObject("notes"), Rrcp::RELATION_WRITE, Rrcp::toRns(grantee)
 	));
 }
 

@@ -36,6 +36,13 @@ namespace Rrcp {
 	struct HandlerContext {
 		Bytes senderHash;
 		Bytes senderDestinationHash;
+		// §5 receipt, §9.1: handlers surface per-job receipt fields here —
+		// the ``lxm`` handler deposits the unsealed paper contents
+		// (title, source hash, plaintext) so hosts whose policy store
+		// lives above the dispatcher can apply the same verified operations
+		std::string paperTitle;
+		Bytes paperSource;
+		Bytes paperContent;
 	};
 
 	// A handler rejects the job; *reason* becomes the xferlog disposition.
@@ -53,7 +60,7 @@ namespace Rrcp {
 	using Handler = std::function<void(
 		const Envelope&,
 		const std::map<std::string, std::string>&,
-		const HandlerContext&
+		HandlerContext&
 	)>;
 
 	// Bearers whose carrier itself vouches for delivery integrity, so a
@@ -84,6 +91,11 @@ namespace Rrcp {
 		// link-based convergence layers so CCS/report records reach the
 		// peer instead of an unroutable identity hash. Empty when absent.
 		Bytes senderDestinationHash;
+		// For §9 cmd=lxm jobs the handler surfaces the unsealed paper
+		// contents here (§5 receipt, §9.1).
+		std::string paperTitle;
+		Bytes paperSource;
+		Bytes paperContent;
 	};
 
 	// Consumes ``rx/`` jobs through the §5 pipeline. *policy* is a
@@ -132,7 +144,8 @@ namespace Rrcp {
 				int64_t now,
 				const std::string& bearer,
 				Bytes& senderHash,
-				const Bytes& senderDestinationHash
+				const Bytes& senderDestinationHash,
+				HandlerContext& context
 			);
 
 			void log(
