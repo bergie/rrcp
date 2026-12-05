@@ -67,10 +67,18 @@ class Transport:
         stamps=True,
         custody_retry=CUSTODY_RETRY_SECONDS,
     ):
-        # RNS 1.6.0 announce stamps are proof-of-work mined at announce time
-        # (tens of seconds per destination at the default target value).
-        # Real operation stamps announces; tests and CI opt out for speed.
+        # RNS 1.6 announce stamps are proof-of-work mined at announce time
+        # (tens of seconds per destination at the default target value),
+        # and RNS >= 1.6.2 receivers enforce stamps on incoming announces
+        # by default. Production operation stamps and enforces; tests and
+        # CI opt out for speed (stamps=False), which is fleet-consistent:
+        # a node that does not stamp its own announces must also accept
+        # unstamped announces from peers, or the mixed fleet silently
+        # filters traffic.
         RNS.Transport.STAMP_DESTINATIONS = bool(stamps)
+        for attr in ("STAMPS_ENFORCED", "LR_STAMPS_ENFORCED"):
+            if hasattr(RNS.Transport, attr):
+                setattr(RNS.Transport, attr, bool(stamps))
         self.identity = identity
         self.spool = spool
         self.dispatcher = dispatcher

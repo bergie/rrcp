@@ -401,7 +401,7 @@ def build_node(args):
 
     identity = RNS.Identity.from_file(args.identity)
     spool, mounts, dispatcher = build_core(args, identity.hash, identity=identity)
-    transport = Transport(identity, spool, dispatcher)
+    transport = Transport(identity, spool, dispatcher, stamps=not args.no_stamps)
     return spool, mounts, dispatcher, transport, identity
 
 
@@ -581,6 +581,11 @@ def main(argv=None):
     parser.add_argument("--peer", help="peer transport destination hash (hex); enables one-hop sync")
     parser.add_argument("--rns-config", help="RNS config directory (default: standard location)")
     parser.add_argument("--interval", type=int, default=30, help="scan interval seconds")
+    parser.add_argument(
+        "--no-stamps",
+        action="store_true",
+        help="opt out of RNS 1.6 announce proof-of-work (test/CI or pre-1.6 peers)",
+    )
     parser.add_argument(
         "--max-file-bytes",
         type=int,

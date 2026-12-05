@@ -47,6 +47,11 @@ def build_parser():
         " or share-labeled like notes/write=)",
     )
     parser.add_argument("--salt", required=True, help="namespace salt (hex)")
+    parser.add_argument(
+        "--no-stamps",
+        action="store_true",
+        help="opt out of RNS 1.6 announce proof-of-work (test/CI or pre-1.6 peers)",
+    )
     parser.add_argument("--peer", help="optional destination hash to dial proactively")
     parser.add_argument("--rns-config", help="RNS config directory (default: standard location)")
     parser.add_argument(
@@ -116,7 +121,7 @@ def build_gateway(args):
         policy=SharePolicy(owner_hash, salt=salt, owner_public_key=owner_public_key),
         handlers=handlers,
     )
-    transport = Transport(identity, spool, dispatcher)
+    transport = Transport(identity, spool, dispatcher, stamps=not args.no_stamps)
     peer_hash = bytes.fromhex(args.peer) if args.peer else None
     return spool, dispatcher, transport, identity, peer_hash
 
