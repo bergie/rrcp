@@ -411,6 +411,15 @@ namespace Rrcp {
 		}
 	}
 
+	std::vector<Envelope> Transport::retryCustody(uint32_t timeout) {
+		// custody jobs unacknowledged past the retry timeout requeue (§4.2);
+		// no link is needed to requeue them
+		if (_spool == nullptr) {
+			return {};
+		}
+		return _spool->retryStaleCustody(timeNow(), timeout != 0 ? timeout : _custodyRetry);
+	}
+
 	uint32_t Transport::timeNow() const {
 		return _now >= 0 ? uint32_t(_now) : uint32_t(RNS::Utilities::OS::time());
 	}
