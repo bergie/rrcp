@@ -85,6 +85,7 @@ int main(int argc, char** argv) {
 	const std::string peerFile = argv[9];
 	const std::string reportFile = argv[10];
 	const double runSeconds = argc > 11 ? std::atof(argv[11]) : 120.0;
+	const int64_t pinnedNow = argc > 12 ? (int64_t)std::atoll(argv[12]) : -1;
 
 	signal(SIGTERM, on_signal);
 	signal(SIGINT, on_signal);
@@ -180,9 +181,9 @@ int main(int argc, char** argv) {
 		report(reportFile, line);
 	};
 
-	Rrcp::Dispatcher dispatcher(&spool, &policy, handlers);
+	Rrcp::Dispatcher dispatcher(&spool, &policy, handlers, pinnedNow);
 	Rrcp::Transport transport(identity, &spool, &dispatcher, reticulum, "z", -1,
-		Rrcp::CUSTODY_RETRY_SECONDS, -1);
+		Rrcp::CUSTODY_RETRY_SECONDS, pinnedNow);
 	fs.writeFile(peerFile, [&transport]() {
 		std::string text = transport.destinationHash().toHex() + "\n";
 		return Rrcp::Bytes(text.begin(), text.end());
@@ -191,8 +192,16 @@ int main(int argc, char** argv) {
 	printf("rrcp_node ready: %s\n", transport.destinationHash().toHex().c_str());
 	fflush(stdout);
 
+	// announce periodically: announces are only propagated to interfaces
+	// connected at announce time, and the peer may start later (the
+	// Python _rrcp_node helper announces on a similar interval)
 	const double deadline = RNS::Utilities::OS::time() + runSeconds;
+	double nextAnnounce = 0.0;
 	while (running && RNS::Utilities::OS::time() < deadline) {
+		if (RNS::Utilities::OS::time() >= nextAnnounce) {
+			transport.announce();
+			nextAnnounce = RNS::Utilities::OS::time() + 2.0;
+		}
 		reticulum.loop();
 		RNS::Utilities::OS::sleep(0.02);
 	}
