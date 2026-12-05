@@ -241,17 +241,19 @@ function hexToBytes(hex) {
 
 const FIXTURE_DIR = join(import.meta.dirname, "fixtures");
 
-/** @returns {Record<string, string>} */
-function readKeys() {
+/** @param {string} name @returns {Record<string, string>} */
+function readKeysFixture(name) {
   const keys = {};
-  for (const line of readFileSync(
-    join(FIXTURE_DIR, "paper-keys.txt"),
-    "utf-8",
-  ).split("\n")) {
+  for (const line of readFileSync(join(FIXTURE_DIR, name), "utf-8").split("\n")) {
     const eq = line.indexOf("=");
     if (eq > 0) keys[line.slice(0, eq)] = line.slice(eq + 1);
   }
   return keys;
+}
+
+/** @returns {Record<string, string>} */
+function readKeys() {
+  return readKeysFixture("paper-keys.txt");
 }
 
 test("committed fixture: clear packet signature and payload verify cross-language", async () => {
@@ -321,4 +323,30 @@ test("committed fixture: batch container round-trips", async () => {
     new Uint8Array(elements[1]),
     hexToBytes(keys.batch_delta_2_hex),
   );
+});
+
+test("committed fixture: a Dacar-authored spool envelope ingests (§11.4)", async () => {
+  const keys = readKeysFixture("dacar-grant-keys.txt");
+  const sender = await Identity.fromPublicKey(hexToBytes(keys.sender_public_key));
+  const recipient = await Identity.fromPrivateKey(hexToBytes(keys.recipient_private_key));
+  const envelope = new Uint8Array(readFileSync(join(FIXTURE_DIR, "envelope-dacar-grant.rrcp")));
+  // §3 parse: header lines + blank separator + payload (mirrors the
+  // dispatcher's parse)
+  let sep = -1;
+  for (let i = 0; i + 1 < envelope.length; i++) {
+    if (envelope[i] === 0x0a && envelope[i + 1] === 0x0a) {
+      sep = i;
+      break;
+    }
+  }
+  const header = new TextDecoder().decode(envelope.subarray(0, sep));
+  assert.ok(header.includes("cmd=lxm"));
+  assert.ok(header.includes(`grade=${keys.grade}`));
+  assert.ok(header.includes(`dst=${keys.dst}`));
+  const payload = envelope.subarray(sep + 2);
+  // the paper payload addresses the recipient's lxmf.delivery destination
+  const unsealed = await unseal(payload, recipient, { identityResolver: async () => sender });
+  assert.equal(unsealed.title, "dacar/sync/delta");
+  assert.ok(unsealed.content.length > 0);
+  assert.equal(unsealed.signatureValid, true);
 });
