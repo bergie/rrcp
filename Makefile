@@ -30,7 +30,7 @@ help: ## Show this help
 	@echo "  test      run tests for every implementation"
 	@echo "  clean     remove build/test artifacts"
 	@echo
-	@echo "  install-python   $(PYTHON) -m pip install -e ."
+	@echo "  install-python   $(PYTHON) -m pip install -e .[test]"
 	@echo "  test-python      $(PYTHON) -m unittest discover -s tests"
 	@echo "  install-js       npm install"
 	@echo "  test-js          node --test"
@@ -47,8 +47,8 @@ test: test-python test-js test-cpp
 clean: clean-python clean-js clean-cpp
 
 # --- python (canonical implementation) --------------------------------------
-install-python: ## Install the Python package in editable mode
-	cd python && $(PYTHON) -m pip install -e .
+install-python: ## Install the Python package in editable mode (with the test extras)
+	cd python && $(PYTHON) -m pip install -e .[test]
 
 test-python: ## Run Python tests
 	cd python && $(PYTHON) -m unittest discover -s tests

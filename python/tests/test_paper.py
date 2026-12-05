@@ -14,7 +14,10 @@ import unittest
 import RNS
 import msgpack
 
-import LXMF
+try:
+    import LXMF  # optional: the upstream-interop test only
+except ImportError:  # pragma: no cover — not a runtime dependency
+    LXMF = None
 from rrcp import paper
 from rrcp.paper import PaperError
 
@@ -134,6 +137,7 @@ class UpstreamInterop(unittest.TestCase):
         self.assertEqual(unsealed.fields, {"n": 1})
         self.assertTrue(unsealed.signature_valid)
 
+    @unittest.skipUnless(LXMF, "LXMF not installed (upstream interop extra)")
     def test_our_seal_upstream_unpack(self):
         """A packet sealed by rrcp.paper unpacks through the upstream library."""
         packet = paper.seal(

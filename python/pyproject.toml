@@ -32,6 +32,13 @@ dependencies = [
     "rns>=1.0.0",
 ]
 
+[project.optional-dependencies]
+# The §9 paper-container tests byte-match against the upstream LXMF
+# library (the canonical LXMF implementation) — a test-only interop
+# reference, never a runtime dependency.
+test = ["LXMF>=0.5"]
+
+
 [project.scripts]
 rrcpd = "rrcp.cli:main"
 rrcp = "rrcp.enqueue:main"
