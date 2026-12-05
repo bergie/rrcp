@@ -64,6 +64,16 @@ def build_lxm_handler(policy, local_identity, identity_resolver=None):
             raise CommandRejected("unseal-failed") from None
         if unsealed.title not in ACCEPTED_TITLES:
             raise CommandRejected("title-denied")
+        if context is not None:
+            # §5 receipt, §9.1: the unsealed contents surface on the
+            # receipt regardless of dispatch outcome, so hosts whose
+            # policy store lives above the dispatcher (e.g. a graph-owned
+            # Dacar store) can apply the same verified operations
+            context["paper"] = {
+                "title": unsealed.title,
+                "source": unsealed.source_hash.hex(),
+                "content": bytes(unsealed.content),
+            }
         if unsealed.title == paper.TITLE_DACAR_DELTA:
             _apply_delta(policy, unsealed.content)
             return

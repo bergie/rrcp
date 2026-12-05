@@ -88,7 +88,8 @@ class Receipt:
     """
 
     def __init__(
-        self, envelope, status, reason=None, size=0, duration_ms=0, sender_destination_hash=None
+        self, envelope, status, reason=None, size=0, duration_ms=0, sender_destination_hash=None,
+        paper=None,
     ):
         self.id = envelope.id
         self.src = envelope.fields["src"]
@@ -105,6 +106,11 @@ class Receipt:
         # link-based convergence layers so CCS/report records reach the
         # peer instead of an unroutable identity hash
         self.sender_destination_hash = sender_destination_hash
+        # for §9 cmd=lxm jobs the handler surfaces the unsealed paper
+        # contents here: {"title", "source", "content"} — hosts whose
+        # policy store lives above the dispatcher apply the same verified
+        # operations themselves (§5 receipt, §9.1)
+        self.paper = paper or {}
 
     def __repr__(self):
         detail = f" ({self.reason})" if self.reason else ""
@@ -191,8 +197,9 @@ class Dispatcher:
             return Receipt(
                 envelope, "rejected", reason="malformed-envelope", size=size, duration_ms=duration_ms
             )
+        context = {"sender_hash": sender_hash, "sender_destination_hash": sender_destination_hash}
         status, reason = self._run(
-            envelope, path, now, bearer, sender_hash, sender_destination_hash
+            envelope, path, now, bearer, sender_hash, sender_destination_hash, context
         )
         duration_ms = int((time.monotonic() - started) * 1000)
         # every terminal state consumes the job from rx/
@@ -205,10 +212,19 @@ class Dispatcher:
             size=size,
             duration_ms=duration_ms,
             sender_destination_hash=sender_destination_hash,
+            paper=context.get("paper"),
         )
 
-    def _run(self, envelope, path, now, bearer, sender_hash=None, sender_destination_hash=None):
-        """The pipeline proper; returns ``(status, reason)``."""
+    def _run(
+        self, envelope, path, now, bearer, sender_hash=None, sender_destination_hash=None,
+        context=None,
+    ):
+        """The pipeline proper; returns ``(status, reason)``.
+
+        *context* is the handler context being assembled — the same dict
+        the allowlisted handler receives; handlers may deposit per-job
+        receipt fields (the §9 unsealed paper) into it before commit."""
+
         # Replay marker: digest over the FULL serialized envelope, not just
         # the payload. A retransmitted job has byte-identical serialization
         # and is deduplicated; a new job that merely carries an identical
@@ -267,10 +283,11 @@ class Dispatcher:
         # Handlers receive the connection context (link-attested sender
         # identity hash and the sender's transport destination hash) so
         # reply jobs are addressed to a routable destination.
-        context = {
-            "sender_hash": sender_hash,
-            "sender_destination_hash": sender_destination_hash,
-        }
+        if context is None:
+            context = {
+                "sender_hash": sender_hash,
+                "sender_destination_hash": sender_destination_hash,
+            }
         try:
             handler(envelope, args, context)
         except CommandRejected as exc:
