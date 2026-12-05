@@ -46,3 +46,25 @@ foreach(test_dir IN LISTS RRCP_TEST_DIRS)
     )
     add_test(NAME "${suite_name}" COMMAND "${suite_name}")
 endforeach()
+
+# -----------------------------------------------------------------------------
+# Two-process §4.1 transport integration over UDP loopback (native only).
+#
+# The rrcp_node executable is a second Reticulum stack; a single stack
+# can't deliver data packets to itself (Transport's packet-hash dedup
+# filters looped-back traffic), so the full §4.1 flow needs two processes.
+# The node doubles as a manual testing tool against the Python daemon.
+# -----------------------------------------------------------------------------
+if(RRCP_BUILD_TESTS)
+    add_executable(rrcp_node tools/rrcp_node.cpp)
+    target_link_libraries(rrcp_node PRIVATE Rrcp)
+    target_compile_options(rrcp_node PRIVATE -Wall -Wno-missing-field-initializers -Wno-unused-parameter)
+
+    add_executable(test_transport_udp tools/transport_udp_test.cpp)
+    target_link_libraries(test_transport_udp PRIVATE Rrcp)
+    target_include_directories(test_transport_udp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools")
+    target_compile_definitions(test_transport_udp PRIVATE
+        NODE_EXECUTABLE="$<TARGET_FILE:rrcp_node>"
+    )
+    add_test(NAME test_transport_udp COMMAND test_transport_udp)
+endif()

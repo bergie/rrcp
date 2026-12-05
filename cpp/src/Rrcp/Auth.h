@@ -101,6 +101,11 @@ namespace Rrcp {
 	// Return the base64url ``cap`` header value for a signed *operation*.
 	std::string encodeCap(const Dacar::Operation& operation);
 
+	// Convert an RNS::Bytes buffer into the Rrcp::Bytes seam type (used at
+	// the transport boundary).
+	Bytes bytesFromRns(const RNS::Bytes& data);
+	std::string encodeCap(const Dacar::Operation& operation);
+
 	// Unpack a ``cap`` header value into an Operation (§3.1 allows
 	// base64url-or-hex tokens; hex is what the dacar CLI's
 	// ``grant --no-apply -o`` emits). Whitespace around the token is

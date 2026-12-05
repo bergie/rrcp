@@ -102,6 +102,10 @@ namespace Rrcp {
 		return base64urlEncode(fromRns(payload));
 	}
 
+	Bytes bytesFromRns(const RNS::Bytes& data) {
+		return Bytes(data.data(), data.data() + data.size());
+	}
+
 	Dacar::Operation decodeCap(const std::string& value) {
 		if (value.empty()) {
 			throw AuthorizationError("missing cap token");

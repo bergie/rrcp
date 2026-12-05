@@ -28,6 +28,7 @@
 #include "Rrcp/Sync/Engine.h"
 #include "Rrcp/Handlers.h"
 #include "Rrcp/Sneakernet.h"
+#include "Rrcp/Transport.h"
 #include "Rrcp/Base64.h"
 #include "Rrcp/Auth.h"
 #include "Rrcp/Dispatcher.h"
