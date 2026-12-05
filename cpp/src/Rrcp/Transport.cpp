@@ -116,7 +116,10 @@ namespace Rrcp {
 		_destination.accepts_links(true);
 		_destination.set_link_established_callback(onDestinationLinkEstablished);
 		_destination.register_request_handler(
-			RNS::Bytes(EXEC_PATH), exec_generator, RNS::Type::Destination::ALLOW_ALL
+			// auto_compress off: microReticulum cannot emit bz2, and the
+			// responses are tiny ack strings anyway
+			RNS::Bytes(EXEC_PATH), exec_generator, RNS::Type::Destination::ALLOW_ALL,
+			std::set<RNS::Bytes>(), false
 		);
 	}
 
