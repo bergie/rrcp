@@ -161,9 +161,10 @@ When a job lands in `rx/`:
 1. **Deduplication:** Check if `seen/<sha256>` (or `seen/<src>-<id>`) exists. If present, delete the duplicate from `rx/` and send a duplicate CCS ACK if custody was requested.
 2. **Expiration Check:** If `now > created + ttl`, delete the job and emit `REPORT_DELETION` (`reason=expired`) if `report-del` is set.
 3. **Dacar Authorization:** Verify `cap` via factotum (`proto=dacar role=verify`) against the job's `src`, `cmd`, and `args` (e.g. `scope=rrcp:sync:notes`). Reject unauthorized jobs immediately.
-4. **Allowlisted Handler Execution:** Dispatch `cmd` to the registered local handler (e.g. NoFlo subgraph or native C++ worker) — the built-in set covers the §6.2 sync verbs, the §4.2 CCS and §3.1 report records, and the §9 `lxm` sealed-payload delivery handler. Arbitrary shell execution is forbidden.
-5. **Commit:** Create `seen/<sha256>`, remove the `.rrcp` file from `rx/`, and emit `REPORT_DELIVERY` (`cmd=rrcp-report`) if `report-deliv` is set.
-6. **Accounting (`state/xferlog`):** Append a single audit line recording `timestamp peer bytes duration_ms bearer grade cmd status`.
+4. **Allowlisted Handler Execution:** Dispatch `cmd` to the registered local handler (e.g. NoFlo subgraph or native C++ worker) — the built-in set covers the §6.2 sync verbs, the §4.2 CCS and §3.1 report records, and the §9 `lxm` sealed-payload delivery handler. Arbitrary shell execution is forbidden. A handler may reject the job with a terminal reason (`unseal-failed`, `title-denied`, `batch-empty`) that surfaces in the xferlog and CCS vocabulary.
+5. **Receipt:** The dispatcher hands the convergence layer a per-job receipt: `id`, `src`, `cmd`, `grade`, `status` (`delivered`/`duplicate`/`expired`/`rejected`, with `reason`), size, duration, the §3.1 flag echoes, the link-attested sender, and — for `cmd=lxm` jobs (§9.1) — the unsealed paper contents (`title`, `source` hash, plaintext content), so hosts whose policy store lives above the dispatcher can apply the same verified operations themselves.
+6. **Commit:** Create `seen/<sha256>`, remove the `.rrcp` file from `rx/`, and emit `REPORT_DELIVERY` (`cmd=rrcp-report`) if `report-deliv` is set.
+7. **Accounting (`state/xferlog`):** Append a single audit line recording `timestamp peer bytes duration_ms bearer grade cmd status`.
 
 ## 6. Phase 1 Workload: Bidirectional Folder Sync (`sync-*`)
 
@@ -253,6 +254,8 @@ The payload carried is always the Dacar §5.3 Delta — self-addressed (issuer h
    - `dacar/sync/delta` — a single Dacar §5.3 Delta; feed through Dacar verify-on-ingest and merge into the local store's LWW-Element-Set.
    - `dacar/sync/batch` — a MessagePack array of Delta payloads; every element MUST be verified and applied individually, invalid ones dropped alone, never all-or-nothing (Dacar SPEC §11.2.4).
    - Any other title — local policy decides; receivers MAY reject with `rejected=<id>:title-denied`.
+
+   Every unsealed `cmd=lxm` job also surfaces its contents on the §5 receipt (`title`, `source`, plaintext content), independent of whether the receiver's dispatcher runs an integrated Dacar policy: hosts whose policy store lives above the dispatcher (e.g. a graph-owned Dacar store) apply the same verified operations there, and hosts with an integrated dispatcher merge them into the dispatcher's own policy. Both consumers process identical LWW-Element-Set operations, so applying twice is idempotent and the stores converge.
 3. **Commit:** The normal §5 commit path applies (`seen/`, report, xferlog). The store persists after every accepted grant, before the envelope is deleted.
 
 ### 9.2 Trust Boundaries
