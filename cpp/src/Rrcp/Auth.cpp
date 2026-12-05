@@ -234,13 +234,16 @@ namespace Rrcp {
 		}
 	}
 
-	void SharePolicy::applyPolicy(const std::string& capValue) {
-		Dacar::Operation operation = decodeCap(capValue);
+	void SharePolicy::applyOperation(const Dacar::Operation& operation) {
 		if (!_keyring.resolve(operation.issuer()) ||
 		    !Dacar::verify_operation(operation, _keyring)) {
-			throw AuthorizationError("policy token signature verification failed");
+			throw AuthorizationError("policy operation signature verification failed");
 		}
 		_state.apply(operation);
+	}
+
+	void SharePolicy::applyPolicy(const std::string& capValue) {
+		applyOperation(decodeCap(capValue));
 	}
 
 	void SharePolicy::authorize(
@@ -337,7 +340,9 @@ namespace Rrcp {
 		}
 	}
 
-	std::string ProvisionedCaps::mint(const std::string& relation, const Bytes&) {
+	std::string ProvisionedCaps::mint(
+		const std::string& relation, const Bytes&, uint64_t
+	) {
 		return grant(relation);
 	}
 

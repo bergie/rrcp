@@ -117,6 +117,20 @@ namespace Rrcp {
 	constexpr uint64_t HLC_FROM_CLOCK = 0;
 
 	/*
+	The minting interface the daemon's share mounts hold: either an
+	owner-key ShareAuthority (mints fresh signed grants) or a
+	ProvisionedCaps adapter (replays canned tokens) — the call sites are
+	identical, mirroring the Python interface twin.
+	*/
+	class CapMinter {
+		public:
+			virtual ~CapMinter() = default;
+			virtual std::string mint(
+				const std::string& relation, const Bytes& granteeHash, uint64_t hlc = HLC_FROM_CLOCK
+			) = 0;
+	};
+
+	/*
 	Issues capability grants for a share on behalf of its owner.
 
 	Holds the owner's Ed25519 signing key and identity hash: the hash is
@@ -124,7 +138,7 @@ namespace Rrcp {
 	Receivers pin the owner's identity hash and Ed25519 public key plus
 	the namespace salt out-of-band.
 	*/
-	class ShareAuthority {
+	class ShareAuthority : public CapMinter {
 		public:
 			// *privateKey* is the raw 32-byte Ed25519 seed; *ownerHash* the
 			// 16-byte identity hash (see ownerHashFromPublicKey); *salt* the
@@ -199,6 +213,14 @@ namespace Rrcp {
 			// never as a job's own capability.
 			void applyPolicy(const std::string& capValue);
 
+			// Verify-on-ingest and apply one Dacar §5.3 operation into
+			// local state — the ingest path for policy deltas carried by
+			// the §9 ``cmd=lxm`` handler. The signature must verify against
+			// the keyring before the CRDT state may mutate. Throws
+			// AuthorizationError — callers drop the delta, never silently
+			// accept it.
+			void applyOperation(const Dacar::Operation& operation);
+
 			// Authorize a share-scoped *cmd* (convenience over
 			// authorizeObject).
 			void authorize(
@@ -250,7 +272,7 @@ namespace Rrcp {
 	signature-verified only — the receiving side enforces the command
 	object.
 	*/
-	class ProvisionedCaps {
+	class ProvisionedCaps : public CapMinter {
 		public:
 			// *share* of empty skips the fail-fast share check (a node that
 			// holds only execute tokens, or a multi-share provision that is
@@ -266,7 +288,9 @@ namespace Rrcp {
 
 			// Interface twin of ShareAuthority::mint: the provisioned token
 			// for *relation*. Throws Rrcp::Error when none is provisioned.
-			std::string mint(const std::string& relation, const Bytes& granteeHash);
+			std::string mint(
+				const std::string& relation, const Bytes& granteeHash, uint64_t hlc = HLC_FROM_CLOCK
+			) override;
 
 			// Interface twin of ShareAuthority::mintGrant.
 			std::string mintGrant(

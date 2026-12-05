@@ -26,6 +26,7 @@
 
 #include "Auth.h"
 #include "Dispatcher.h"
+#include "Paper.h"
 #include "Spool.h"
 #include "Sync/Engine.h"
 
@@ -35,11 +36,12 @@ namespace Rrcp {
 	constexpr uint32_t DEFAULT_TTL = 604800;
 
 	// One §6 named share wired into a daemon: its sync engine, the cap
-	// authority used to mint tokens for it, and the proactive peer
-	// destination hash (hex, or empty for a passive node).
+	// authority used to mint tokens for it (either an owner-key
+	// ShareAuthority or a ProvisionedCaps adapter), and the proactive
+	// peer destination hash (hex, or empty for a passive node).
 	struct ShareMount {
 		SyncEngine* engine;
-		ShareAuthority* authority;
+		CapMinter* authority;
 		std::string peer;
 
 		const std::string& share() const { return engine->index().share; }
@@ -56,6 +58,30 @@ namespace Rrcp {
 		int64_t now = -1
 	);
 
+	// Build the §9 ``cmd=lxm`` sealed-paper delivery handler bound to
+	// *policy* and *localIdentity*: unseal the paper packet with the
+	// node's own RNS identity and merge verified Dacar deltas into the
+	// policy state. *resolver* optionally resolves the paper sender's RNS
+	// identity for the honest signature verdict (never gating delivery).
+	Handler buildLxmHandler(
+		SharePolicy* policy,
+		const RNS::Identity& localIdentity,
+		const IdentityResolver& resolver = nullptr
+	);
+
+	// Seal Dacar operation *tokens* into one ``cmd=lxm`` payload: tokens
+	// are base64url-or-hex Dacar §5.3 operation payloads (what
+	// ShareAuthority::mint emits) or raw operation payloads as Bytes. One
+	// token seals as ``dacar/sync/delta``; several as one
+	// ``dacar/sync/batch`` message. Returns the paper packet bytes ready
+	// as the envelope payload.
+	Bytes sealPolicyPayload(
+		const RNS::Identity& recipient,
+		const RNS::Identity& sender,
+		const std::vector<std::string>& tokens,
+		double timestamp
+	);
+
 	// Build one proactive sync-manifest job toward *peerHash* (hex).
 	//
 	// The share ``seq`` is bumped and echoed as ``base_seq``/``new_seq``
@@ -65,7 +91,7 @@ namespace Rrcp {
 	// and one-sided peer edits would never be discovered.
 	Envelope manifestEnvelope(
 		SyncEngine& engine,
-		ShareAuthority& authority,
+		CapMinter& authority,
 		const std::string& identityHash,
 		const std::string& peerHash,
 		uint32_t ttl = DEFAULT_TTL,
@@ -75,7 +101,7 @@ namespace Rrcp {
 	// Build one sync-delta job toward *peerHash* (hex).
 	Envelope deltaEnvelope(
 		Spool& spool,
-		ShareAuthority& authority,
+		CapMinter& authority,
 		const std::string& identityHash,
 		const std::string& peerHash,
 		const std::string& share,
