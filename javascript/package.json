@@ -1,6 +1,6 @@
 {
   "name": "@reticulum/rrcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "JavaScript implementation of RRCP, a delay-tolerant store-and-forward spooling and remote execution protocol for Reticulum",
   "type": "module",
   "main": "src/index.js",
