@@ -77,7 +77,7 @@ def main():
     while time.time() < deadline:
         if time.monotonic() >= next_announce:
             transport.announce()
-            next_announce = time.monotonic() + 5
+            next_announce = time.monotonic() + 2
         if time.monotonic() >= next_dump:
             with open(events_file, "w") as handle:
                 for event in transport.events:

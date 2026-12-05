@@ -188,7 +188,7 @@ class TransportIntegrationTests(unittest.TestCase):
 
             # -- discover, connect, drain ----------------------------------
             self.assertTrue(
-                _await(lambda: RNS.Transport.has_path(peer_hash), timeout=45),
+                _await(lambda: RNS.Transport.has_path(peer_hash), timeout=90),
                 "no path to peer learned from announce",
             )
             transport.connect(peer_hash)

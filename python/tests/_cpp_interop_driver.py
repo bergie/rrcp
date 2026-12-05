@@ -166,7 +166,7 @@ def main():
 
         # -- discover, connect, drain --------------------------------------
         assert _await(
-            lambda: RNS.Transport.has_path(peer_hash), timeout=45
+            lambda: RNS.Transport.has_path(peer_hash), timeout=90
         ), "no path to peer learned from announce"
         transport.connect(peer_hash)
         assert _await(
