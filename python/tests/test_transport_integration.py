@@ -150,7 +150,7 @@ class TransportIntegrationTests(unittest.TestCase):
                 {"sync-manifest": lambda env_, args: manifests_seen.append(env_)},
                 now=T0 + 60,
             )
-            transport = Transport(identity_a, spool, dispatcher, stamps=False)
+            transport = Transport(identity_a, spool, dispatcher, stamps=False, now=T0 + 60)
 
             # -- local edit, scan, enqueue both wire paths -----------------
             note = os.path.join(share_a, "gear", "anchor-watch.md")
