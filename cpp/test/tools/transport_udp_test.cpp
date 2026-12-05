@@ -189,7 +189,19 @@ int main() {
 		// wait for its path to propagate
 		RNS::Bytes destHash;
 		destHash.assignHex(destHex.c_str());
-		RNS::Identity remote = RNS::Identity::recall(destHash);
+		// the node publishes the discovery file before (or racing) its first
+		// announce reaching us over the UDP interface — poll for the recall
+		// instead of trusting one shot (CI runners are slower than local).
+		// NOTE: default-constructed RNS::Identity generates a fresh random
+		// identity (truthy!), so only assign from recall and test after.
+		RNS::Identity remote;
+		const double recallDeadline = RNS::Utilities::OS::time() + 15.0;
+		while (RNS::Utilities::OS::time() < recallDeadline) {
+			reticulum.loop();
+			remote = RNS::Identity::recall(destHash);
+			if (remote) break;
+			RNS::Utilities::OS::sleep(0.05);
+		}
 		if (!remote) {
 			fprintf(stderr, "FAIL: could not recall the node identity\n");
 			kill(nodePid, SIGTERM);
@@ -242,7 +254,10 @@ int main() {
 			RNS::Utilities::OS::sleep(0.05);
 		}
 		if (!hasPath) {
-			fprintf(stderr, "FAIL: no path to the node destination\n");
+			fprintf(stderr, "FAIL: no path to the node destination "
+				"(announces=%u packets_rx=%u packets_tx=%u paths_added=%u)\n",
+				RNS::Transport::announces_received(), RNS::Transport::packets_received(),
+				RNS::Transport::packets_sent(), RNS::Transport::paths_added());
 			kill(nodePid, SIGTERM);
 			return 1;
 		}
