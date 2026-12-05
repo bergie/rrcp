@@ -217,7 +217,17 @@ namespace Rrcp {
 				const Bytes& senderHash
 			);
 
-		private:
+			// Authorize without applying the operation into local state
+			// (used by ProvisionedCaps's fail-fast provisioning check).
+			void evaluateObject(
+				const std::string& objectId,
+				const std::string& relation,
+				const std::string& capValue,
+				const Bytes& senderHash
+			);
+
+
+	private:
 			Bytes _ownerHash;
 			Bytes _salt;
 			Dacar::Config _config;
@@ -225,5 +235,72 @@ namespace Rrcp {
 			Dacar::Keyring _keyring;
 			Dacar::Engine _engine;
 	};
+
+	/*
+	Pre-minted capability tokens for a node that does not hold the owner
+	key — the finer-grained distribution model.
+
+	Tokens are signed GRANT operations minted out-of-band, e.g. by the
+	dacar CLI (``dacar grant <peer> write rrcp:sync:notes --no-apply``) or
+	an owner's ShareAuthority, and labeled by the relation they grant. On
+	load, share-relation tokens are verified against the pinned owner key
+	and checked to actually grant this node's identity on the share, so a
+	mistyped or stale token fails fast at startup instead of producing
+	jobs that every receiver rejects. Execute tokens are
+	signature-verified only — the receiving side enforces the command
+	object.
+	*/
+	class ProvisionedCaps {
+		public:
+			// *share* of empty skips the fail-fast share check (a node that
+			// holds only execute tokens, or a multi-share provision that is
+			// checked per share elsewhere).
+			ProvisionedCaps(
+				const Bytes& ownerHash,
+				const Bytes& salt,
+				const Bytes& ownerPublicKey,
+				const Bytes& identityHash,
+				const std::string& share = "",
+				const std::map<std::string, std::string>& caps = {}
+			);
+
+			// Interface twin of ShareAuthority::mint: the provisioned token
+			// for *relation*. Throws Rrcp::Error when none is provisioned.
+			std::string mint(const std::string& relation, const Bytes& granteeHash);
+
+			// Interface twin of ShareAuthority::mintGrant.
+			std::string mintGrant(
+				const std::string& objectId,
+				const std::string& relation,
+				const Bytes& granteeHash
+			);
+
+			// Interface twin of ShareAuthority::mintCommand.
+			std::string mintCommand(const std::string& cmd, const Bytes& granteeHash);
+
+		private:
+			std::string grant(const std::string& relation);
+
+			std::map<std::string, std::string> _tokens;
+	};
+
+	struct ParsedCaps {
+		std::map<std::string, std::string> unlabeled;  // relation -> token
+		std::map<std::string, std::map<std::string, std::string>> labeled;  // share -> {relation: token}
+	};
+
+	/*
+	Parse ``--cap`` provisions into unlabeled and share-labeled maps.
+
+	``write=TOKEN`` labels only the relation; ``notes/write=TOKEN`` also
+	names the share it grants (share names are slugs, so the ``/``
+	disambiguates). Unlabeled provisions are only valid when exactly one
+	share is mounted. Recognized relations are the share relations
+	(``read``, ``write``) and ``execute`` for remote-execution commands.
+
+	Throws Rrcp::Error on a malformed provision, an unknown relation, a
+	whitespace-bearing token, or a duplicate label.
+	*/
+	ParsedCaps parseCaps(const std::vector<std::string>& values);
 
 }

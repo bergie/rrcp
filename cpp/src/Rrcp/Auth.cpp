@@ -277,4 +277,125 @@ namespace Rrcp {
 		}
 	}
 
+	void SharePolicy::evaluateObject(
+		const std::string& objectId,
+		const std::string& relation,
+		const std::string& capValue,
+		const Bytes& senderHash
+	) {
+		// the Python twin applies the operation to a throwaway policy —
+		// a fresh SharePolicy holds no prior state, so the local CRDT state
+		// is intentionally not mutated here either
+		Dacar::StateVector scratch;
+		Dacar::Engine engine(_config, scratch);
+		Dacar::Operation operation = decodeCap(capValue);
+		if (operation.action() != Dacar::Action::GRANT) {
+			throw AuthorizationError("cap token is not a GRANT operation");
+		}
+		if (!Dacar::verify_operation(operation, _keyring)) {
+			throw AuthorizationError("cap token signature verification failed");
+		}
+		scratch.apply(operation);
+		if (!engine.evaluate(objectId, relation, toRns(senderHash))) {
+			throw AuthorizationError(
+				"grantee lacks " + relation + " on " + objectId
+			);
+		}
+	}
+
+	// -- ProvisionedCaps -------------------------------------------------------
+
+	ProvisionedCaps::ProvisionedCaps(
+		const Bytes& ownerHash,
+		const Bytes& salt,
+		const Bytes& ownerPublicKey,
+		const Bytes& identityHash,
+		const std::string& share,
+		const std::map<std::string, std::string>& caps
+	) : _tokens(caps)
+	{
+		if (share.empty()) {
+			return;
+		}
+		// fail fast at startup: a share-relation token must actually
+		// grant this node's identity on the share, or every job it
+		// produces would be rejected by every receiver
+		SharePolicy policy(ownerHash, salt, ownerPublicKey);
+		for (const std::string& relation : { RELATION_READ, RELATION_WRITE }) {
+			auto token = _tokens.find(relation);
+			if (token == _tokens.end()) {
+				continue;
+			}
+			try {
+				policy.evaluateObject(shareObject(share), relation, token->second, identityHash);
+			} catch (const AuthorizationError& exc) {
+				throw Error(
+					"provisioned " + relation + " cap does not grant this node on " +
+					share + ": " + exc.what()
+				);
+			}
+		}
+	}
+
+	std::string ProvisionedCaps::mint(const std::string& relation, const Bytes&) {
+		return grant(relation);
+	}
+
+	std::string ProvisionedCaps::mintGrant(const std::string&, const std::string& relation, const Bytes&) {
+		return grant(relation);
+	}
+
+	std::string ProvisionedCaps::mintCommand(const std::string&, const Bytes&) {
+		return grant(RELATION_EXECUTE);
+	}
+
+	std::string ProvisionedCaps::grant(const std::string& relation) {
+		auto token = _tokens.find(relation);
+		if (token == _tokens.end()) {
+			throw Error("no provisioned " + relation + " cap for this node");
+		}
+		return token->second;
+	}
+
+	// -- parseCaps ---------------------------------------------------------------
+
+	ParsedCaps parseCaps(const std::vector<std::string>& values) {
+		ParsedCaps parsed;
+		for (const std::string& value : values) {
+			size_t eq = value.find('=');
+			if (eq == std::string::npos || eq == 0 || eq + 1 >= value.size()) {
+				throw Error("malformed cap provision: " + value);
+			}
+			std::string label = value.substr(0, eq);
+			std::string token = value.substr(eq + 1);
+			std::string share;
+			std::string relation = label;
+			size_t slash = label.find('/');
+			if (slash != std::string::npos) {
+				share = label.substr(0, slash);
+				relation = label.substr(slash + 1);
+				if (share.empty()) {
+					throw Error("malformed cap provision: " + value);
+				}
+			}
+			if (relation != RELATION_READ && relation != RELATION_WRITE && relation != RELATION_EXECUTE) {
+				throw Error("unknown relation in cap provision: '" + relation + "'");
+			}
+			for (char ch : token) {
+				if (std::isspace((unsigned char)ch)) {
+					// cap tokens (base64url or hex) never contain whitespace;
+					// a spaced value means tokens were pasted together
+					throw Error("cap token for '" + label + "' contains whitespace");
+				}
+			}
+			std::map<std::string, std::string>& target =
+				share.empty() ? parsed.unlabeled : parsed.labeled[share];
+			if (target.count(relation)) {
+				throw Error("duplicate cap provision for '" + label + "'");
+			}
+			target[relation] = token;
+		}
+		return parsed;
+	}
+
 }

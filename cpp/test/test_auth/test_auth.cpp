@@ -302,6 +302,68 @@ void test_hex_and_whitespace_caps(void) {
 	policy.authorize("sync-delta", " " + cap + "\n", sender, "notes");
 }
 
+
+void test_provisioned_caps_mint_interface(void) {
+	// nodes that hold grants instead of the owner key
+	auto grantFile = readCapGrant();
+	Rrcp::Bytes ownerHash = hexField(grantFile, "owner_hash");
+	Rrcp::Bytes ownerPublicKey = hexField(grantFile, "owner_public_key");
+	Rrcp::Bytes grantee = hexField(grantFile, "grantee");
+
+	// the provisioned token is a real owner-minted grant (fresh wall-clock
+	// HLC: the fixture token's fixed 1970-era HLC predates the §9 deletion
+	// horizon, which is what the fail-fast check enforces)
+	Rrcp::ShareAuthority authority(
+		"notes", hexField(grantFile, "owner_private_key"), ownerHash, SALT
+	);
+	std::string token = authority.mint(Rrcp::RELATION_WRITE, grantee);
+	std::map<std::string, std::string> caps = { { Rrcp::RELATION_WRITE, token } };
+	Rrcp::ProvisionedCaps provisioned(ownerHash, SALT, ownerPublicKey, grantee, "notes", caps);
+	TEST_ASSERT_EQUAL_STRING(token.c_str(), provisioned.mint(Rrcp::RELATION_WRITE, grantee).c_str());
+	TEST_ASSERT_EQUAL_STRING(token.c_str(), provisioned.mintGrant("rrcp:sync:notes", Rrcp::RELATION_WRITE, grantee).c_str());
+	TEST_ASSERT_THROW_RRCP(provisioned.mint(Rrcp::RELATION_READ, grantee));
+
+	Rrcp::SharePolicy policy(ownerHash, SALT, ownerPublicKey);
+	policy.authorize("sync-delta", provisioned.mint(Rrcp::RELATION_WRITE, grantee), grantee, "notes");
+}
+
+void test_wrong_grantee_token_fails_fast(void) {
+	// a token granting someone else must be rejected at provisioning
+	// time, not produce jobs every receiver rejects
+	auto grantFile = readCapGrant();
+	Rrcp::Bytes ownerHash = hexField(grantFile, "owner_hash");
+	Rrcp::Bytes ownerPublicKey = hexField(grantFile, "owner_public_key");
+	Rrcp::ShareAuthority authority(
+		"notes", hexField(grantFile, "owner_private_key"), ownerHash, SALT
+	);
+	std::string strangerToken = authority.mint(Rrcp::RELATION_WRITE, peer(9));
+	std::map<std::string, std::string> caps = { { Rrcp::RELATION_WRITE, strangerToken } };
+	TEST_ASSERT_THROW_RRCP(Rrcp::ProvisionedCaps(
+		ownerHash, SALT, ownerPublicKey, hexField(grantFile, "grantee"), "notes", caps
+	));
+}
+
+void test_malformed_provision_rejected(void) {
+	for (const char* value : { "write", "=token", "write=", "write=a write=b", "admin=token" }) {
+		std::vector<std::string> values = { value };
+		TEST_ASSERT_THROW_RRCP(Rrcp::parseCaps(values));
+	}
+	Rrcp::ParsedCaps parsed = Rrcp::parseCaps({ "read=a", "write=b" });
+	TEST_ASSERT_EQUAL_INT(2, parsed.unlabeled.size());
+	TEST_ASSERT_EQUAL_STRING("a", parsed.unlabeled.at("read").c_str());
+	TEST_ASSERT_EQUAL_STRING("b", parsed.unlabeled.at("write").c_str());
+	TEST_ASSERT_EQUAL_INT(0, parsed.labeled.size());
+
+	// share-labeled provisions land in the labeled map; share names are
+	// slugs so the "/" disambiguates
+	Rrcp::ParsedCaps labeled = Rrcp::parseCaps({ "notes/read=a", "books/write=b", "execute=c" });
+	TEST_ASSERT_EQUAL_INT(1, labeled.unlabeled.size());
+	TEST_ASSERT_EQUAL_STRING("c", labeled.unlabeled.at("execute").c_str());
+	TEST_ASSERT_EQUAL_INT(2, labeled.labeled.size());
+	TEST_ASSERT_EQUAL_STRING("a", labeled.labeled.at("notes").at("read").c_str());
+	TEST_ASSERT_EQUAL_STRING("b", labeled.labeled.at("books").at("write").c_str());
+}
+
 int main(void) {
 	UNITY_BEGIN();
 	RUN_TEST(test_sync_verbs_map_to_relations);
@@ -314,5 +376,8 @@ int main(void) {
 	RUN_TEST(test_share_policy_grant_matrix);
 	RUN_TEST(test_revocation_beats_replayed_grant);
 	RUN_TEST(test_hex_and_whitespace_caps);
+	RUN_TEST(test_provisioned_caps_mint_interface);
+	RUN_TEST(test_wrong_grantee_token_fails_fast);
+	RUN_TEST(test_malformed_provision_rejected);
 	return UNITY_END();
 }
