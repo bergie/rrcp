@@ -97,7 +97,15 @@ export class Spool {
     for (const name of (await this.fs.readdir(directory)).slice().sort()) {
       if (!name.endsWith(".rrcp")) continue;
       const path = joinPath(directory, name);
-      jobs.push({ envelope: parse(await this.fs.readFile(path)), path });
+      try {
+        jobs.push({ envelope: parse(await this.fs.readFile(path)), path });
+      } catch (error) {
+        // a concurrent consumer moved/removed the job between listing
+        // and read (e.g. a drain racing a caller's poll) — the winner
+        // owns the job, the loser just doesn't see it
+        if (error?.code === "ENOENT") continue;
+        throw error;
+      }
     }
     return jobs;
   }

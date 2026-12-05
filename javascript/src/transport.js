@@ -43,6 +43,8 @@ function sleep(ms) {
  * creation is asynchronous — construct via {@link Transport.create}.
  */
 export class Transport {
+  /** Coalesces concurrent drain runs (the callback + daemon-loop paths). */
+  #draining = false;
   /**
    * @param {Object} options
    * @param {import('@reticulum/core').Identity} options.identity
@@ -82,9 +84,13 @@ export class Transport {
     transport.custodyRetry = custodyRetry;
     transport._name = [appName, aspect].join(".");
     transport.rns = rns;
-    // RNS 1.6.0 announce stamps are proof-of-work mined at announce time.
-    // Real operation stamps announces; tests and CI opt out for speed.
-    TransportCore.STAMP_DESTINATIONS = Boolean(stamps);
+    // RNS 1.6 announce stamps are proof-of-work mined at announce time.
+    // Production operation stamps and enforces; tests and CI opt out for
+    // speed (stamps=false), which is fleet-consistent: a node that does
+    // not stamp must also accept unstamped peers.
+    if ("STAMP_DESTINATIONS" in TransportCore) {
+      TransportCore.STAMP_DESTINATIONS = Boolean(stamps);
+    }
     transport.destination = await Destination.IN(
       transport._name,
       DestType.SINGLE,
@@ -302,6 +308,21 @@ export class Transport {
    * @returns {Promise<string[]>}
    */
   async drain(link, { timeoutMs = 30000 } = {}) {
+    // drain runs from both the daemon loop and RNS callback contexts;
+    // concurrent runs would race over the same rx/…tx/ files (double
+    // send, removal between jobs() listing and read) — coalesce like
+    // the Python dispatcher's _drain_lock: a drain already in progress
+    // wins and the caller proceeds without sending
+    if (this.#draining) return [];
+    this.#draining = true;
+    try {
+      return await this.#drainLocked(link, { timeoutMs });
+    } finally {
+      this.#draining = false;
+    }
+  }
+
+  async #drainLocked(link, { timeoutMs = 30000 } = {}) {
     for (const envelope of await this.spool.purgeExpired(this._time())) {
       if (envelope.hasFlag("report-del")) {
         await this.spool.enqueue(
@@ -320,7 +341,14 @@ export class Transport {
       if (remoteHash && envelope.fields.dst !== bytesToHex(remoteHash))
         continue;
       if (!isEligible(envelope.grade, this.maxGrade)) continue;
-      const data = await this.spool.fs.readFile(path);
+      let data;
+      try {
+        data = await this.spool.fs.readFile(path);
+      } catch (error) {
+        // another consumer removed the job between jobs() and this read
+        if (error?.code === "ENOENT") continue;
+        throw error;
+      }
       if (this.maxBytes !== null && data.length > this.maxBytes) continue;
       if (data.length <= SMALL_JOB_BYTES) {
         const delivered = await this._requestExec(link, data, timeoutMs);
