@@ -16,7 +16,7 @@ import { join } from "node:path";
 import process from "node:process";
 
 import { Reticulum, setLogLevel } from "@reticulum/core";
-import { FileStorageAdapter } from "@reticulum/node";
+import { FileStorageAdapter, useNodeStamper } from "@reticulum/node";
 
 import {
   ownerHashFromPublicKey,
@@ -159,6 +159,13 @@ async function runDaemon(options, parsed) {
   const rnsDir = options["rns-config"]
     ? String(options["rns-config"])
     : join(os.homedir(), ".reticulum", "storage");
+  // Install @reticulum/node's fast stamp engine before the Reticulum exists:
+  // with the RNS 1.6.2 stamp defaults the first announce of a destination
+  // mines a one-shot PoW stamp that would otherwise run inline on the
+  // WebCrypto default engine for minutes and freeze the daemon. The node
+  // engine mines in a worker thread; the destination stamp store persists
+  // it per destination ("slow first boot, free after").
+  useNodeStamper();
   const rns = new Reticulum({
     storageAdapter: new FileStorageAdapter(rnsDir),
     logLevel: process.env.RRCP_LOG_LEVEL ?? "error",

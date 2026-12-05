@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Dependency floors raised to the new releases of the whole Reticulum stack: Python `dacar>=1.9.0` and `rns>=1.6.2`, JavaScript `@reticulum/core`/`@reticulum/node`/`@reticulum/lxmf` `^0.11.0` and `@reticulum/dacar` `^1.9.0`. The RNS 1.6.2 stamp defaults that reticulum-js 0.11 adopts are handled on both sides: the `--no-stamps` opt-out in `Transport.create` now clears the full flag set (generation for destinations, path and link requests, enforcement, and the announce timebase throttle) instead of only `STAMP_DESTINATIONS`, and the `rrcpd`/`rrcp-gateway` daemons install `@reticulum/node`'s fast stamp engine (`useNodeStamper()`) before booting the Reticulum so the first-announce PoW mines in a worker thread rather than freezing the CLI inline. Verified on all three implementations: Python 285 tests on dacar 1.9.0 + RNS 1.6.2, JS 181 tests on the 0.11 stack, C++ 17 ctest + 189 PlatformIO native cases + esp32s3 build against the dacar 1.9.0 sibling.
+
 ### Added
 
 - Package READMEs for both published implementations (`python/README.md`, `javascript/README.md`) — per-implementation dependency tables, CLI tool summaries, module maps, and test instructions, mirroring the dacar repository's per-package docs and linking back to the root README. `python/pyproject.toml` now declares `readme = "README.md"` and `javascript/package.json` lists `README.md` in `files`, so PyPI (via the wheel's `Description-Content-Type` metadata) and npm (via the tarball) both render the README on the package pages, which previously showed none.

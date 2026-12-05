@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { Reticulum, setLogLevel } from "@reticulum/core";
-import { FileStorageAdapter } from "@reticulum/node";
+import { FileStorageAdapter, useNodeStamper } from "@reticulum/node";
 import {
   ownerHashFromPublicKey,
   parseCaps,
@@ -129,6 +129,9 @@ async function buildGateway(options, parsed) {
   const rnsDir = options["rns-config"]
     ? String(options["rns-config"])
     : join(os.homedir(), ".reticulum", "storage");
+  // Fast stamp engine before the Reticulum exists (see rrcpd.js: the RNS
+  // 1.6.2 announce PoW must not mine inline on the WebCrypto default engine).
+  useNodeStamper();
   const rns = new Reticulum({
     storageAdapter: new FileStorageAdapter(rnsDir),
     logLevel: process.env.RRCP_LOG_LEVEL ?? "error",

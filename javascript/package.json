@@ -39,12 +39,12 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@reticulum/core": "^0.10.0",
-    "@reticulum/dacar": "^1.8.1",
-    "@reticulum/node": "^0.10.0"
+    "@reticulum/core": "^0.11.0",
+    "@reticulum/dacar": "^1.9.0",
+    "@reticulum/node": "^0.11.0"
   },
   "devDependencies": {
-    "@reticulum/lxmf": "^0.10.2"
+    "@reticulum/lxmf": "^0.11.0"
   },
   "bin": {
     "rrcp": "bin/rrcp.js",

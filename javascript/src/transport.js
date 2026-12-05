@@ -87,9 +87,21 @@ export class Transport {
     // RNS 1.6 announce stamps are proof-of-work mined at announce time.
     // Production operation stamps and enforces; tests and CI opt out for
     // speed (stamps=false), which is fleet-consistent: a node that does
-    // not stamp must also accept unstamped peers.
-    if ("STAMP_DESTINATIONS" in TransportCore) {
-      TransportCore.STAMP_DESTINATIONS = Boolean(stamps);
+    // not stamp must also accept unstamped peers. Opting out clears the
+    // full RNS 1.6.2 flag set — generation (destinations, path and link
+    // requests), enforcement, and the announce timebase throttle — since
+    // leaving enforcement on would drop the very traffic we no longer stamp.
+    if (stamps) {
+      // production: keep the reticulum-js 0.11 (RNS 1.6.2 parity) defaults
+    } else {
+      if ("STAMPS_ENABLED" in TransportCore) TransportCore.STAMPS_ENABLED = false;
+      if ("STAMP_DESTINATIONS" in TransportCore) TransportCore.STAMP_DESTINATIONS = false;
+      if ("STAMP_PATH_REQUESTS" in TransportCore) TransportCore.STAMP_PATH_REQUESTS = false;
+      if ("STAMP_LINK_REQUESTS" in TransportCore) TransportCore.STAMP_LINK_REQUESTS = false;
+      if ("ALWAYS_STAMP_LINK_REQUESTS" in TransportCore) TransportCore.ALWAYS_STAMP_LINK_REQUESTS = false;
+      if ("STAMPS_ENFORCED" in TransportCore) TransportCore.STAMPS_ENFORCED = false;
+      if ("LR_STAMPS_ENFORCED" in TransportCore) TransportCore.LR_STAMPS_ENFORCED = false;
+      if ("THROTTLE_TIMEBASE_ANNOUNCES" in TransportCore) TransportCore.THROTTLE_TIMEBASE_ANNOUNCES = false;
     }
     transport.destination = await Destination.IN(
       transport._name,
