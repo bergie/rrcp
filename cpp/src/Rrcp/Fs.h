@@ -50,6 +50,9 @@ namespace Rrcp {
 			// True when *path* exists and is a regular file.
 			virtual bool isFile(const std::string& path) = 0;
 
+			// True when *path* exists and is a directory.
+			virtual bool isDir(const std::string& path) = 0;
+
 			// Write (truncate) a file and flush it to stable storage.
 			virtual void writeFile(const std::string& path, const Bytes& data) = 0;
 

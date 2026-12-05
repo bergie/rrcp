@@ -20,6 +20,7 @@ namespace Rrcp {
 			void mkdirs(const std::string& path) override;
 			bool exists(const std::string& path) override;
 			bool isFile(const std::string& path) override;
+			bool isDir(const std::string& path) override;
 			void writeFile(const std::string& path, const Bytes& data) override;
 			Bytes readFile(const std::string& path) override;
 			void appendFile(const std::string& path, const Bytes& data) override;

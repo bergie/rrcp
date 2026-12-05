@@ -127,6 +127,14 @@ namespace Rrcp {
 		return S_ISREG(info.st_mode);
 	}
 
+	bool PosixFs::isDir(const std::string& path) {
+		struct stat info;
+		if (stat(path.c_str(), &info) != 0) {
+			return false;
+		}
+		return S_ISDIR(info.st_mode);
+	}
+
 	void PosixFs::writeFile(const std::string& path, const Bytes& data) {
 		openAndWrite(path, data, false);
 	}
