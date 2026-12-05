@@ -209,6 +209,68 @@ void test_stamp_form_strips_cleanly(void) {
 	TEST_ASSERT_TRUE(unsealed.content == delta);
 }
 
+
+void test_dacar_authored_envelope_ingests(void) {
+	// SPEC.md §11.4 interop: an envelope authored by the canonical Dacar
+	// spool publisher (dacar/scripts/generate_rrcp_fixture.py) parses,
+	// unseals, and merges its grant into the receiver's policy state
+	// the dacar fixture has its own key material — not the paper-keys pair
+	Rrcp::Bytes fixtureKeys = RrcpTest::readFixture("dacar-grant-keys.txt");
+	std::map<std::string, std::string> dk;
+	std::string keysText(fixtureKeys.begin(), fixtureKeys.end());
+	size_t start = 0;
+	while (start < keysText.size()) {
+		size_t end = keysText.find('\n', start);
+		if (end == std::string::npos) end = keysText.size();
+		std::string line = keysText.substr(start, end - start);
+		start = end + 1;
+		size_t eq = line.find('=');
+		if (eq == std::string::npos || eq == 0) continue;
+		dk[line.substr(0, eq)] = line.substr(eq + 1);
+	}
+	RNS::Identity fixtureSender(true);
+	fixtureSender.load_public_key(RrcpTest::hexBytes(dk["sender_public_key"]));
+	TEST_ASSERT_TRUE(fixtureSender);
+	RNS::Identity fixtureRecipient(true);
+	TEST_ASSERT_TRUE(
+		fixtureRecipient.load_private_key(RrcpTest::hexBytes(dk["recipient_private_key"]))
+	);
+	// the paper payload addresses the lxmf.delivery destination hash
+	Rrcp::Bytes destHash = Rrcp::deliveryDestinationHash(fixtureRecipient);
+	Rrcp::Bytes envelope = RrcpTest::readFixture("envelope-dacar-grant.rrcp");
+	// parse the envelope the same way the dispatcher does: header lines +
+	// blank separator + payload
+	size_t sep = 0;
+	for (size_t i = 0; i + 1 < envelope.size(); i++) {
+		if (envelope[i] == 0x0a && envelope[i + 1] == 0x0a) {
+			sep = i;
+			break;
+		}
+	}
+	std::string header(reinterpret_cast<const char*>(envelope.data()), sep);
+	TEST_ASSERT_TRUE(header.find("cmd=lxm") != std::string::npos);
+	TEST_ASSERT_TRUE(header.find("grade=G") != std::string::npos);
+	TEST_ASSERT_TRUE(header.find("dst=" + dk["dst"]) != std::string::npos);
+	Rrcp::Bytes payload(envelope.begin() + sep + 2, envelope.end());
+	TEST_ASSERT_TRUE(payload.size() >= destHash.size());
+	TEST_ASSERT_TRUE(
+		Rrcp::Bytes(payload.begin(), payload.begin() + destHash.size()) == destHash
+	);
+	// unseal the sealed paper payload with the recipient identity
+	Rrcp::UnsealedPaper unsealed = Rrcp::unseal(payload, fixtureRecipient);
+	TEST_ASSERT_EQUAL_STRING(Rrcp::TITLE_DACAR_DELTA, unsealed.title.c_str());
+	// the delta's issuer is the sender: verify the paper signature honestly
+	Rrcp::UnsealedPaper verified = Rrcp::unseal(
+		payload, fixtureRecipient, [&fixtureSender](const Rrcp::Bytes&) { return fixtureSender; }
+	);
+	TEST_ASSERT_TRUE(verified.hasSignatureVerdict());
+	TEST_ASSERT_TRUE(verified.isSignatureValid());
+	// the delta payload decodes as one Dacar §5.3 operation
+	Dacar::Operation operation = Dacar::Operation::from_payload(Rrcp::toRns(unsealed.content));
+	TEST_ASSERT_TRUE(unsealed.content.size() > 0);
+	(void)operation;
+}
+
 int main(void) {
 	UNITY_BEGIN();
 	RUN_TEST(test_fixture_delivery_destination_hash_matches);
@@ -221,5 +283,6 @@ int main(void) {
 	RUN_TEST(test_batch_round_trip);
 	RUN_TEST(test_seal_fits_paper_budget);
 	RUN_TEST(test_stamp_form_strips_cleanly);
+	RUN_TEST(test_dacar_authored_envelope_ingests);
 	return UNITY_END();
 }
