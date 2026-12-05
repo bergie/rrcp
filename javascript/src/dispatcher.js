@@ -8,7 +8,11 @@
 // capability for the authenticated sender.
 
 import { AuthorizationError, authorizationTarget } from "./auth.js";
-import { EnvelopeError, MAX_ENVELOPE_BYTES, parse as parseEnvelope } from "./envelope.js";
+import {
+  EnvelopeError,
+  MAX_ENVELOPE_BYTES,
+  parse as parseEnvelope,
+} from "./envelope.js";
 import { joinPath } from "./paths.js";
 import { sha256Hex } from "./sha256.js";
 
@@ -17,6 +21,19 @@ export class ArgumentError extends Error {}
 
 /** No allowlisted handler exists for the command. */
 export class UnknownCommandError extends Error {}
+
+/**
+ * A handler rejects the job; `reason` becomes the xferlog disposition.
+ * Handlers use this for terminal rejections the dispatcher itself cannot
+ * judge (e.g. the §9 `lxm` handler's `unseal-failed` and `title-denied`).
+ */
+export class CommandRejected extends Error {
+  /** @param {string} reason */
+  constructor(reason) {
+    super(reason);
+    this.reason = reason;
+  }
+}
 
 /**
  * Bearers whose carrier itself vouches for delivery integrity, so a
@@ -57,7 +74,11 @@ export class Receipt {
    * @param {string} status delivered|duplicate|expired|rejected
    * @param {{ reason?: string, size?: number, durationMs?: number }} [detail]
    */
-  constructor(envelope, status, { reason, size = 0, durationMs = 0, senderDestinationHash = null } = {}) {
+  constructor(
+    envelope,
+    status,
+    { reason, size = 0, durationMs = 0, senderDestinationHash = null } = {},
+  ) {
     this.id = envelope.id;
     this.src = envelope.fields.src;
     this.cmd = envelope.cmd;
@@ -341,6 +362,9 @@ export class Dispatcher {
     try {
       await handler(envelope, args, context);
     } catch (error) {
+      if (error instanceof CommandRejected) {
+        return { status: "rejected", reason: error.reason };
+      }
       // contained, but never silent: an unlogged handler failure is
       // undiagnosable on a headless node; stderr may be absent in a
       // browser, so the sink is optional

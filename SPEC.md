@@ -235,7 +235,7 @@ job=019a4f15 grade=A cmd=sync-manifest share=notes bytes=510 state=queued
 
 - **Path Traversal Guard:** `sync-delta` handlers MUST reject any path starting with `/`, containing `..` path segments, or resolving outside the share's configured root after symlink resolution.
 - **Dacar Scope Enforcement:** A Dacar capability token for folder sync MUST specify both the share name and permitted direction (e.g. `scope=rrcp:sync:notes:rw` vs. `scope=rrcp:sync:books:ro`). Read-only shares MUST reject incoming `sync-delta` writes.
-- **Policy-Traffic Scoping (§9):** A Dacar capability token for `cmd=lxm` jobs MUST be scoped to the paper-delivery relation (e.g. `scope=rrcp:lxm:rw` for a paired companion, `ro` for a courier-only device) and is always independent of the signature inside the seal (§9.2): authorizing spool injection never authorizes a grant, and holding a grant never bypasses spool authorization.
+- **Policy-Traffic Scoping (§9):** A Dacar capability token for `cmd=lxm` jobs MUST grant `execute` on `rrcp:cmd:lxm` (the same convention as every remote-execution command) and is always independent of the signature inside the seal (§9.2): authorizing spool injection never authorizes a grant, and holding a grant never bypasses spool authorization. A courier that only carries jobs between nodes needs no grant at all.
 - **ESP32-S3 Memory Footprint:** Streaming `#! rncp-file <bytes>` extraction requires only a 512-byte line buffer and a 1,024-byte copy buffer, enabling multi-megabyte folder syncs on microcontrollers with less than 64 KiB free heap.
 
 ## 9. Phase 2 Workload: Grant & Policy Sync (`cmd=lxm`)
@@ -259,7 +259,7 @@ The payload carried is always the Dacar §5.3 Delta — self-addressed (issuer h
 
 Two independent questions MUST NOT be conflated:
 
-- The envelope's `cap` token (§3.1) answers *"may this sender inject a paper job into my spool"* — verified by the §5 dispatcher against the sender's Dacar authority for the `rrcp:lxm` scope (e.g. `scope=rrcp:lxm:rw` for a paired companion, `ro` for a courier-only device).
+- The envelope's `cap` token (§3.1) answers *"may this sender inject a paper job into my spool"* — verified by the §5 dispatcher against the sender's Dacar authority for the `rrcp:cmd:lxm` object with the `execute` relation (the remote-execution command convention).
 - The signature inside the seal (and the Delta's own signature beneath it) answers *"is this grant real"* — resolved by Dacar verify-on-ingest against the store's trust anchors. The Delta's issuer signature is the sole authority on the grant; transport-layer identities (link attestation, paper-message sender) never re-sign or substitute for it.
 
 The plaintext payload shape is identical to what arrives via RFed or direct LXMF (Dacar SPEC §11): one Delta format, three transports. A sealed batch is pure packing (Dacar §11.2.4) and adds no trust or ordering.

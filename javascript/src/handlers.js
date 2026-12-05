@@ -10,8 +10,9 @@
 // work over any inbound link regardless of any configured peer.
 
 import { RELATION_READ, RELATION_WRITE, ShareAuthority } from "./auth.js";
-import { Envelope } from "./envelope.js";
+import { buildLxmHandler } from "./commands/lxm.js";
 import { parseCcs } from "./custody.js";
+import { Envelope } from "./envelope.js";
 
 /** One week (§3.1 ttl default for daemon-issued jobs). */
 export const DEFAULT_TTL = 604800;
@@ -88,7 +89,10 @@ export class ShareMount {
  *        already evaluated the job against the claimed `rrcp:sync:<share>`
  * @param {import('./spool.js').Spool} spool
  * @param {Uint8Array} identityHash this node's identity hash (envelope src)
- * @param {{ ttl?: number, now?: number|(() => number) }} [options]
+ * @param {{ ttl?: number, now?: number|(() => number), policy?: import('./auth.js').SharePolicy|null, identity?: import('@reticulum/core').Identity|null, identityResolver?: (sourceHash: Uint8Array) => Promise<any|null>|any|null }} [options]
+ *        When `policy` and `identity` are provided the §9 `cmd=lxm`
+ *        sealed-paper handler is also allowlisted: it unseals with the
+ *        node's own RNS identity and merges verified deltas into `policy`.
  */
 export function buildHandlers(mounts, spool, identityHash, options = {}) {
   const ttl = options.ttl ?? DEFAULT_TTL;
@@ -151,7 +155,7 @@ export function buildHandlers(mounts, spool, identityHash, options = {}) {
     return mount;
   }
 
-  return {
+  const handlers = {
     /**
      * @param {any} envelope
      * @param {Record<string, string>} _args
@@ -165,7 +169,14 @@ export function buildHandlers(mounts, spool, identityHash, options = {}) {
         const pullPayload = new TextEncoder().encode(
           `${decision.pull.join("\n")}\n`,
         );
-        await enqueue(mount, "sync-pull", "A", pullPayload, RELATION_READ, replyTo);
+        await enqueue(
+          mount,
+          "sync-pull",
+          "A",
+          pullPayload,
+          RELATION_READ,
+          replyTo,
+        );
       }
       if (decision.delta.length) {
         await enqueue(
@@ -267,6 +278,13 @@ export function buildHandlers(mounts, spool, identityHash, options = {}) {
      */
     "rrcp-report": async (_envelope) => {},
   };
+
+  if (options.policy && options.identity) {
+    handlers.lxm = buildLxmHandler(options.policy, options.identity, {
+      identityResolver: options.identityResolver,
+    });
+  }
+  return handlers;
 }
 
 /** @returns {string} */

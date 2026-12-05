@@ -272,6 +272,16 @@ void test_unknown_command_rejected(void) {
 	TEST_ASSERT_EQUAL_STRING("unknown-cmd", receipts[0].reason.c_str());
 }
 
+void test_lxm_command_rejected_fail_closed(void) {
+	// SPEC.md §9 policy sync: the MCU tier has no X25519/Fernet paper
+	// primitives yet, so cmd=lxm is never allowlisted here — fail closed
+	// with unknown-cmd rather than accepting an unverifiable payload
+	fixture->receive(fixture->makeEnvelope({ { "cmd", "lxm" }, { "args", "" } }));
+	std::vector<Rrcp::Receipt> receipts = fixture->dispatch();
+	TEST_ASSERT_EQUAL_STRING("rejected", receipts[0].status.c_str());
+	TEST_ASSERT_EQUAL_STRING("unknown-cmd", receipts[0].reason.c_str());
+}
+
 void test_share_scoped_command_without_share_rejected(void) {
 	fixture->receive(fixture->makeEnvelope({ { "args", "" } }));
 	std::vector<Rrcp::Receipt> receipts = fixture->dispatch();
@@ -404,6 +414,7 @@ int main(void) {
 	RUN_TEST(test_sneakernet_falls_back_to_src);
 	RUN_TEST(test_read_relation_not_valid_for_write_command);
 	RUN_TEST(test_unknown_command_rejected);
+	RUN_TEST(test_lxm_command_rejected_fail_closed);
 	RUN_TEST(test_share_scoped_command_without_share_rejected);
 	RUN_TEST(test_malformed_args_rejected);
 	RUN_TEST(test_handler_error_contained);

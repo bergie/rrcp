@@ -44,6 +44,19 @@ class UnknownCommandError(KeyError):
     """No allowlisted handler exists for the command."""
 
 
+class CommandRejected(RuntimeError):
+    """A handler rejects the job; *reason* becomes the xferlog disposition.
+
+    Handlers use this for terminal rejections that the dispatcher itself
+    cannot judge (e.g. the §9 ``lxm`` handler's ``unseal-failed`` and
+    ``title-denied``) — the same vocabulary the CCS/rejection records use.
+    """
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
 #: Bearers whose carrier itself vouches for delivery integrity, so a
 #: job's self-declared ``src`` field is acceptable as the authorization
 #: identity: physical-media sneakernet and LXMF paper ingest (§4.3).
@@ -260,6 +273,8 @@ class Dispatcher:
         }
         try:
             handler(envelope, args, context)
+        except CommandRejected as exc:
+            return "rejected", exc.reason
         except Exception:  # pylint: disable=broad-except
             # contained, but never silent: an unlogged handler failure is
             # undiagnosable on a headless node

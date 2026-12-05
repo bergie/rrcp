@@ -65,6 +65,25 @@ def build_parser():
         " custody makes the stick/peer trip retain the job until a CCS ack",
     )
     parser.add_argument("--ttl", type=int, default=604800, help="job lifetime seconds")
+    parser.add_argument(
+        "--policy-token",
+        action="append",
+        default=[],
+        metavar="TOKEN",
+        help="Dacar operation token (base64url or hex) to seal into the job's" 
+        " paper payload (cmd=lxm only, repeat for a batch; requires"
+        " --peer-public-key)",
+    )
+    parser.add_argument(
+        "--paper-file",
+        help="pre-sealed LXMF paper packet file (raw bytes or lxm:// URI text)"
+        " to carry as the cmd=lxm payload",
+    )
+    parser.add_argument(
+        "--peer-public-key",
+        help="peer's 64-byte RNS public key as hex, for sealing --policy-token" 
+        " payloads into an lxm:// paper message (cmd=lxm only)",
+    )
     return parser
 
 
@@ -112,6 +131,10 @@ def main(argv=None):
     identity = RNS.Identity.from_file(args.identity)
     salt = bytes.fromhex(args.salt)
     share = job_args.get("share")
+    if args.cmd == "lxm":
+        payload = _build_lxm_payload(args, parser, identity)
+    else:
+        payload = b""
     if args.owner_key:
         owner_identity, owner_hash = load_owner(args.owner_key)
         authority = ShareAuthority(share or "default", owner_identity, salt=salt)
@@ -159,10 +182,49 @@ def main(argv=None):
     }
     if args.flag:
         fields["flags"] = ",".join(args.flag)
-    envelope = Envelope(fields)
+    envelope = Envelope(fields, payload)
     spool.enqueue(envelope)
     print(f"queued {envelope.filename}")
     return 0
+
+
+def _build_lxm_payload(args, parser, identity):
+    """Build the sealed-paper payload for a ``cmd=lxm`` job (SPEC.md §9).
+
+    Either a pre-sealed paper packet (``--paper-file``, raw bytes or
+    ``lxm://`` URI text) or one or more Dacar operation tokens
+    (``--policy-token``) sealed here into a paper message addressed to
+    the peer's ``lxmf.delivery`` destination (needs ``--peer-public-key``,
+    the peer's full 64-byte RNS public key, so sealing works offline).
+    """
+    if args.paper_file:
+        if args.policy_token:
+            parser.error("choose either --paper-file or --policy-token, not both")
+        with open(args.paper_file, "rb") as handle:
+            return handle.read()
+    if not args.policy_token:
+        parser.error("cmd=lxm requires --paper-file or --policy-token (with --peer-public-key)")
+    if not args.peer_public_key:
+        parser.error("--policy-token needs --peer-public-key to seal the paper message")
+    try:
+        public_key = bytes.fromhex(args.peer_public_key)
+    except ValueError:
+        parser.error("--peer-public-key must be hex")
+    if len(public_key) != 64:
+        parser.error("--peer-public-key must be a 64-byte RNS public key (128 hex chars)")
+    import RNS
+
+    from .commands.lxm import seal_policy_payload
+
+    recipient = RNS.Identity(create_keys=False)
+    if not recipient.load_public_key(public_key):
+        parser.error("--peer-public-key is not a loadable RNS public key")
+    try:
+        return seal_policy_payload(
+            recipient, identity, args.policy_token, timestamp=int(time.time())
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":

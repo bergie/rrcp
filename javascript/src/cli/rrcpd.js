@@ -8,23 +8,23 @@
 // with --tcp host:port — reticulum-js has no interface-config reader, so
 // explicit flags replace Python's configdir discovery.
 
-import process from "node:process";
-import os from "node:os";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
+import os from "node:os";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import process from "node:process";
 
 import { Reticulum, setLogLevel } from "@reticulum/core";
 import { FileStorageAdapter } from "@reticulum/node";
 
 import {
+  ownerHashFromPublicKey,
   ProvisionedCaps,
+  parseCaps,
   RELATION_WRITE,
   ShareAuthority,
   SharePolicy,
-  ownerHashFromPublicKey,
-  parseCaps,
 } from "../auth.js";
 import { Dispatcher } from "../dispatcher.js";
 import { Envelope } from "../envelope.js";
@@ -33,11 +33,18 @@ import { Spool } from "../spool.js";
 import { SyncEngine } from "../sync/engine.js";
 import { SyncIndex } from "../sync/index.js";
 import { Transport } from "../transport.js";
-import { bytesToHex, hexToBytes, isHex, CliError, parseArgs, withDefaults } from "./args.js";
-import { resolveOwner } from "./owner.js";
+import {
+  bytesToHex,
+  CliError,
+  hexToBytes,
+  isHex,
+  parseArgs,
+  withDefaults,
+} from "./args.js";
 import { loadIdentityFile } from "./identity.js";
 import { attachInterfaces } from "./interfaces.js";
 import { ShareMount } from "./mount.js";
+import { resolveOwner } from "./owner.js";
 import { parseShareConfig } from "./shares.js";
 
 const DEFAULT_TTL = 604800;
@@ -94,7 +101,9 @@ async function validateAndRun(options, parsed) {
     throw new CliError("one of --owner-key, --owner-public-key is required");
   }
   if (ownerKey && ownerPublicKey) {
-    throw new CliError("--owner-key and --owner-public-key are mutually exclusive");
+    throw new CliError(
+      "--owner-key and --owner-public-key are mutually exclusive",
+    );
   }
   if (!options.salt) throw new CliError("--salt is required");
   if (!isHex(String(options.salt))) throw new CliError("--salt must be hex");
@@ -104,11 +113,14 @@ async function validateAndRun(options, parsed) {
   if (options.peer !== undefined) {
     if (!isHex(String(options.peer))) throw new CliError("--peer must be hex");
     if (String(options.peer).length !== 32) {
-      throw new CliError("--peer must be a 32-hex-char transport destination hash");
+      throw new CliError(
+        "--peer must be a 32-hex-char transport destination hash",
+      );
     }
   }
   if (ownerPublicKey) {
-    if (!isHex(String(ownerPublicKey))) throw new CliError("--owner-public-key must be hex");
+    if (!isHex(String(ownerPublicKey)))
+      throw new CliError("--owner-public-key must be hex");
     if (String(ownerPublicKey).length !== 128) {
       throw new CliError(
         "--owner-public-key must be a 64-byte RNS public key (128 hex chars)",
@@ -123,7 +135,9 @@ async function validateAndRun(options, parsed) {
     throw new CliError("--config and --share are mutually exclusive");
   }
   if (options.config && options["max-file-bytes"] !== undefined) {
-    throw new CliError("--max-file-bytes applies only to the one-share shorthand");
+    throw new CliError(
+      "--max-file-bytes applies only to the one-share shorthand",
+    );
   }
   if (!options.config) {
     if (!options.share) throw new CliError("--share is required (or --config)");
@@ -158,7 +172,12 @@ async function runDaemon(options, parsed) {
   });
 
   const spool = new Spool(String(options.spool));
-  const mounts = await buildMounts(options, spool, identity.identityHash, parsed.collect.cap ?? []);
+  const mounts = await buildMounts(
+    options,
+    spool,
+    identity.identityHash,
+    parsed.collect.cap ?? [],
+  );
   const salt = hexToBytes(String(options.salt));
   const { ownerHash, ownerPublicKey } = await resolveOwner(options);
   const policy = new SharePolicy(ownerHash, salt, ownerPublicKey);
@@ -166,6 +185,7 @@ async function runDaemon(options, parsed) {
     /** @type {Record<string, ShareMount>} */ (mounts),
     spool,
     identity.identityHash,
+    { policy, identity },
   );
   const dispatcher = new Dispatcher(spool, policy, handlers);
   const transport = await Transport.create({
@@ -176,7 +196,9 @@ async function runDaemon(options, parsed) {
     stamps: !options["no-stamps"],
   });
   await transport.announce();
-  process.stderr.write(`rrcpd: announcing ${bytesToHex(transport.destinationHash)}\n`);
+  process.stderr.write(
+    `rrcpd: announcing ${bytesToHex(transport.destinationHash)}\n`,
+  );
 
   let nextScan = 0;
   let nextAnnounce = 0;
@@ -187,75 +209,75 @@ async function runDaemon(options, parsed) {
     process.exit(0);
   });
   for (;;) {
-      const now = Date.now();
-      if (now >= nextAnnounce) {
-        await transport.announce();
-        nextAnnounce = now + 5000;
-      }
-      if (now >= nextSeenPrune) {
-        await spool.pruneSeen(Math.trunc(Date.now() / 1000));
-        nextSeenPrune = now + 3600000;
-      }
-      if (now >= nextConnect && transport.links.length === 0) {
-        for (const mount of Object.values(mounts)) {
-          if (mount.peer === null) continue;
-          try {
-            await transport.connect(mount.peer);
-          } catch (error) {
-            process.stderr.write(`rrcpd: ${error.message}\n`);
-          }
-          break; // one dial per cycle; connects self-heal
-        }
-        nextConnect = now + 5000;
-      }
-      if (transport.links.length > 0 && now >= nextScan) {
-        for (const mount of Object.values(mounts)) {
-          const peerHash = mount.peer;
-          const result = await mount.engine.scan();
-          if (result.changed.length > 0 && peerHash) {
-            const payload = await mount.engine.buildPushDelta(result.changed);
-            if (payload.length > 0) {
-              await enqueueDelta(
-                spool,
-                mount.authority,
-                identity.identityHash,
-                peerHash,
-                mount.share,
-                payload,
-              );
-              process.stderr.write(
-                `rrcpd: queued ${result.changed.length} changed entries for ${mount.share}\n`,
-              );
-            }
-          } else if (result.changed.length > 0) {
-            process.stderr.write(
-              `rrcpd: local changes pending in ${mount.share} but no --peer configured; run with --peer to push proactively\n`,
-            );
-          }
-          if (peerHash) {
-            // a periodic manifest keeps both sides discovering one-sided
-            // changes even without local edits; each carries fresh
-            // base_seq/new_seq args so §5 replay dedup never swallows it
-            await spool.enqueue(
-              await manifestEnvelope(
-                mount.engine,
-                mount.authority,
-                identity.identityHash,
-                peerHash,
-              ),
-            );
-          }
-        }
-        nextScan = now + Number(options.interval) * 1000;
-      }
-      for (const link of transport.links) {
-        await transport.drain(link);
-      }
-      // custody jobs unacknowledged past the retry timeout ride the next
-      // drain again (§4.2); no link is needed to requeue them
-      await transport.retryCustody();
-      await sleep(200);
+    const now = Date.now();
+    if (now >= nextAnnounce) {
+      await transport.announce();
+      nextAnnounce = now + 5000;
     }
+    if (now >= nextSeenPrune) {
+      await spool.pruneSeen(Math.trunc(Date.now() / 1000));
+      nextSeenPrune = now + 3600000;
+    }
+    if (now >= nextConnect && transport.links.length === 0) {
+      for (const mount of Object.values(mounts)) {
+        if (mount.peer === null) continue;
+        try {
+          await transport.connect(mount.peer);
+        } catch (error) {
+          process.stderr.write(`rrcpd: ${error.message}\n`);
+        }
+        break; // one dial per cycle; connects self-heal
+      }
+      nextConnect = now + 5000;
+    }
+    if (transport.links.length > 0 && now >= nextScan) {
+      for (const mount of Object.values(mounts)) {
+        const peerHash = mount.peer;
+        const result = await mount.engine.scan();
+        if (result.changed.length > 0 && peerHash) {
+          const payload = await mount.engine.buildPushDelta(result.changed);
+          if (payload.length > 0) {
+            await enqueueDelta(
+              spool,
+              mount.authority,
+              identity.identityHash,
+              peerHash,
+              mount.share,
+              payload,
+            );
+            process.stderr.write(
+              `rrcpd: queued ${result.changed.length} changed entries for ${mount.share}\n`,
+            );
+          }
+        } else if (result.changed.length > 0) {
+          process.stderr.write(
+            `rrcpd: local changes pending in ${mount.share} but no --peer configured; run with --peer to push proactively\n`,
+          );
+        }
+        if (peerHash) {
+          // a periodic manifest keeps both sides discovering one-sided
+          // changes even without local edits; each carries fresh
+          // base_seq/new_seq args so §5 replay dedup never swallows it
+          await spool.enqueue(
+            await manifestEnvelope(
+              mount.engine,
+              mount.authority,
+              identity.identityHash,
+              peerHash,
+            ),
+          );
+        }
+      }
+      nextScan = now + Number(options.interval) * 1000;
+    }
+    for (const link of transport.links) {
+      await transport.drain(link);
+    }
+    // custody jobs unacknowledged past the retry timeout ride the next
+    // drain again (§4.2); no link is needed to requeue them
+    await transport.retryCustody();
+    await sleep(200);
+  }
 }
 
 /**
@@ -285,10 +307,18 @@ async function buildMounts(options, spool, identityHash, capList) {
   /** @type {Record<string, ShareMount>} */
   const mounts = {};
   for (const [share, shareConfig] of Object.entries(shareOptions)) {
-    const engine = await buildEngine(spool, share, shareConfig.root, String(options.node),
-      shareConfig.max_file_bytes ? Number(shareConfig.max_file_bytes) :
-        options["max-file-bytes"] !== undefined ? Number(options["max-file-bytes"]) : undefined,
-      shareConfig.ignore);
+    const engine = await buildEngine(
+      spool,
+      share,
+      shareConfig.root,
+      String(options.node),
+      shareConfig.max_file_bytes
+        ? Number(shareConfig.max_file_bytes)
+        : options["max-file-bytes"] !== undefined
+          ? Number(options["max-file-bytes"])
+          : undefined,
+      shareConfig.ignore,
+    );
     /** @type {ShareAuthority|ProvisionedCaps} */
     let authority;
     const ownerKey = options["owner-key"];
@@ -340,7 +370,10 @@ async function buildEngine(spool, share, root, nodeName, maxFileBytes, ignore) {
   /** @type {SyncIndex} */
   let index;
   if (existsSync(indexPath)) {
-    const text = await (await import("node:fs/promises")).readFile(indexPath, "utf-8");
+    const text = await (await import("node:fs/promises")).readFile(
+      indexPath,
+      "utf-8",
+    );
     index = SyncIndex.parse(text);
     // the persisted header records the saving node's name; this node's
     // own counter key must be its own --node name
@@ -353,7 +386,9 @@ async function buildEngine(spool, share, root, nodeName, maxFileBytes, ignore) {
     // persist() records the override
     index.maxFileBytes = maxFileBytes;
   }
-  return new SyncEngine(index, resolvedRoot, fs, undefined, { persistPath: indexPath });
+  return new SyncEngine(index, resolvedRoot, fs, undefined, {
+    persistPath: indexPath,
+  });
 }
 
 /**
@@ -381,7 +416,14 @@ async function manifestEnvelope(engine, authority, identityHash, peerHash) {
   );
 }
 
-async function enqueueDelta(spool, authority, identityHash, peerHash, share, payload) {
+async function enqueueDelta(
+  spool,
+  authority,
+  identityHash,
+  peerHash,
+  share,
+  payload,
+) {
   const envelope = new Envelope(
     {
       v: "1",

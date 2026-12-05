@@ -319,6 +319,19 @@ class SharePolicy:
             self.state,
         )
 
+    def apply_operation(self, operation):
+        """Verify-on-ingest and apply one Dacar §5.3 operation into state.
+
+        The ingest path for policy deltas carried by the §9 ``cmd=lxm``
+        handler (and any other channel that delivers raw operation
+        payloads): the signature must verify against the keyring before
+        the CRDT state may mutate. Raises :class:`AuthorizationError` —
+        callers drop the delta, never silently accept it.
+        """
+        if not verify_operation(operation, self.keyring):
+            raise AuthorizationError("policy operation signature verification failed")
+        self.state.apply(operation)
+
     def apply_policy(self, cap_value):
         """Verify and apply a policy update (e.g. a REVOKE) into local state.
 
@@ -326,10 +339,7 @@ class SharePolicy:
         state, a grade-0 admin envelope, or sneakernet — never as a job's
         own capability.
         """
-        operation = decode_cap(cap_value)
-        if not verify_operation(operation, self.keyring):
-            raise AuthorizationError("policy token signature verification failed")
-        self.state.apply(operation)
+        self.apply_operation(decode_cap(cap_value))
 
     def authorize(self, cmd, cap_value, sender_hash, share):
         """Authorize a share-scoped *cmd* (convenience over authorize_object)."""

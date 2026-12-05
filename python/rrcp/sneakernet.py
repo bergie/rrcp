@@ -489,7 +489,7 @@ def main(argv=None):
     transport_destination = RNS.Destination.hash_from_name_and_identity(
         "rrcp.transport", identity
     )
-    spool, mounts, dispatcher = build_core(args, identity.hash)
+    spool, mounts, dispatcher = build_core(args, identity.hash, identity=identity)
     if args.for_peer:
         _queue_trip_jobs(spool, mounts, identity.hash, bytes.fromhex(args.for_peer))
     exchange = Exchange(

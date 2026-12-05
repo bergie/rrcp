@@ -28,6 +28,7 @@ from .auth import (
     parse_caps,
 )
 from .custody import parse_ccs
+from .commands.lxm import build_lxm_handler
 from .dispatcher import Dispatcher
 from .spool import Spool
 from .sync.engine import SyncEngine
@@ -104,13 +105,17 @@ def parse_share_config(path):
     return shares
 
 
-def build_handlers(mounts, spool, identity_hash, ttl=DEFAULT_TTL, now=None):
+def build_handlers(mounts, spool, identity_hash, policy=None, identity=None, ttl=DEFAULT_TTL, now=None):
     """Return the allowlisted §6.2 handlers wired to reply-job enqueueing.
 
     *mounts* maps share name to :class:`ShareMount`. Handlers route by
     the envelope's ``share`` arg — the §6 named-share dispatch: an
     unknown share is rejected, and the §5 Dacar authorization has
     already evaluated the job against the claimed ``rrcp:sync:<share>``.
+
+    When *policy* and *identity* are provided the §9 ``cmd=lxm``
+    sealed-paper handler is also allowlisted: it unseals with the node's
+    own RNS identity and merges verified deltas into *policy*.
 
     Reply jobs (sync-pull, sync-delta answers) are addressed to the
     *sender's transport destination hash* when the convergence layer
@@ -244,6 +249,13 @@ def build_handlers(mounts, spool, identity_hash, ttl=DEFAULT_TTL, now=None):
         "sync-delta": sync_delta,
         "rrcp-ccs": rrcp_ccs,
         "rrcp-report": rrcp_report,
+        **(
+            {
+                "lxm": build_lxm_handler(policy, identity),
+            }
+            if policy is not None and identity is not None
+            else {}
+        ),
     }
 
 
@@ -349,18 +361,24 @@ def build_mounts(args, spool, identity_hash):
     return mounts, owner_hash, owner_public_key
 
 
-def build_core(args, identity_hash):
+def build_core(args, identity_hash, identity=None):
     """Wire spool, share mounts, share policy, and dispatcher (§5/§6).
 
     Shared by the ``rrcpd`` daemon (:func:`build_node`) and the
     ``rrcp-sneakernet`` CLI: the same Dacar-enforcing handler set, with
-    or without an RNS convergence layer attached.
+    or without an RNS convergence layer attached. When the node's RNS
+    *identity* is provided (both callers have it) the §9 ``cmd=lxm``
+    handler is allowlisted too.
     """
+    import RNS
+
+    if identity is None:
+        identity = RNS.Identity.from_file(args.identity)
     spool = Spool(args.spool)
     mounts, owner_hash, owner_public_key = build_mounts(args, spool, identity_hash)
     salt = bytes.fromhex(args.salt)
     policy = SharePolicy(owner_hash, salt=salt, owner_public_key=owner_public_key)
-    handlers = build_handlers(mounts, spool, identity_hash)
+    handlers = build_handlers(mounts, spool, identity_hash, policy=policy, identity=identity)
     dispatcher = Dispatcher(spool, policy, handlers)
     return spool, mounts, dispatcher
 
@@ -372,7 +390,7 @@ def build_node(args):
     from .transport import Transport
 
     identity = RNS.Identity.from_file(args.identity)
-    spool, mounts, dispatcher = build_core(args, identity.hash)
+    spool, mounts, dispatcher = build_core(args, identity.hash, identity=identity)
     transport = Transport(identity, spool, dispatcher)
     return spool, mounts, dispatcher, transport, identity
 

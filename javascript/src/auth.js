@@ -281,6 +281,24 @@ export class SharePolicy {
   }
 
   /**
+   * Verify-on-ingest and apply one Dacar §5.3 operation into state.
+   * The ingest path for policy deltas carried by the §9 `cmd=lxm`
+   * handler: the signature must verify against the keyring before the
+   * CRDT state may mutate. Throws `AuthorizationError` — callers drop
+   * the delta, never silently accept it.
+   *
+   * @param {import("@reticulum/dacar").Operation} operation
+   */
+  async applyOperation(operation) {
+    if (!(await verifyOperation(operation, this.keyring))) {
+      throw new AuthorizationError(
+        "policy operation signature verification failed",
+      );
+    }
+    this.state.apply(operation);
+  }
+
+  /**
    * Verify and apply a policy update (e.g. a REVOKE) into local state.
    * Policy updates travel over any channel — synced Dacar state, a
    * grade-0 admin envelope, or sneakernet — never as a job capability.
@@ -288,13 +306,7 @@ export class SharePolicy {
    * @param {string} capValue
    */
   async applyPolicy(capValue) {
-    const operation = decodeCap(capValue);
-    if (!(await verifyOperation(operation, this.keyring))) {
-      throw new AuthorizationError(
-        "policy token signature verification failed",
-      );
-    }
-    this.state.apply(operation);
+    await this.applyOperation(decodeCap(capValue));
   }
 
   /**
@@ -399,14 +411,19 @@ export function parseCaps(values) {
       }
     }
     if (!["read", "write", "execute"].includes(relation)) {
-      throw new Error(`unknown relation in cap provision: ${JSON.stringify(relation)}`);
+      throw new Error(
+        `unknown relation in cap provision: ${JSON.stringify(relation)}`,
+      );
     }
     if (/\s/.test(token)) {
       // cap tokens (base64url or hex) never contain whitespace; a spaced
       // value means tokens were pasted together
-      throw new Error(`cap token for ${JSON.stringify(label)} contains whitespace`);
+      throw new Error(
+        `cap token for ${JSON.stringify(label)} contains whitespace`,
+      );
     }
-    const target = share === null ? unlabeled : (labeled[share] ?? (labeled[share] = {}));
+    const target =
+      share === null ? unlabeled : (labeled[share] ?? (labeled[share] = {}));
     if (relation in target) {
       throw new Error(`duplicate cap provision for ${JSON.stringify(label)}`);
     }
@@ -435,10 +452,19 @@ export class ProvisionedCaps {
    * @param {Uint8Array} identityHash this node's identity hash
    * @param {{ share?: string|null, caps?: Record<string, string> }} [options]
    */
-  constructor(ownerHash, salt, ownerPublicKey, identityHash, { share = null, caps = {} } = {}) {
+  constructor(
+    ownerHash,
+    salt,
+    ownerPublicKey,
+    identityHash,
+    { share = null, caps = {} } = {},
+  ) {
     this.ownerHash = ownerHash;
     this._tokens = { ...caps };
-    this._pending = share === null ? null : this._verifyShare(share, salt, ownerPublicKey, identityHash);
+    this._pending =
+      share === null
+        ? null
+        : this._verifyShare(share, salt, ownerPublicKey, identityHash);
   }
 
   /**
@@ -452,8 +478,20 @@ export class ProvisionedCaps {
    * @param {{ share?: string|null, caps?: Record<string, string> }} [options]
    * @returns {Promise<ProvisionedCaps>}
    */
-  static async create(ownerHash, salt, ownerPublicKey, identityHash, options = {}) {
-    const authority = new ProvisionedCaps(ownerHash, salt, ownerPublicKey, identityHash, options);
+  static async create(
+    ownerHash,
+    salt,
+    ownerPublicKey,
+    identityHash,
+    options = {},
+  ) {
+    const authority = new ProvisionedCaps(
+      ownerHash,
+      salt,
+      ownerPublicKey,
+      identityHash,
+      options,
+    );
     if (authority._pending) await authority._pending;
     return authority;
   }
@@ -465,7 +503,12 @@ export class ProvisionedCaps {
       const token = this._tokens[relation];
       if (!token) continue;
       try {
-        await policy.authorizeObject(shareObject(share), relation, token, identityHash);
+        await policy.authorizeObject(
+          shareObject(share),
+          relation,
+          token,
+          identityHash,
+        );
       } catch (error) {
         throw new Error(
           `provisioned ${relation} cap does not grant this node on ${share}: ${error.message}`,

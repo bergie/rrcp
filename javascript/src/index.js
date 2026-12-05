@@ -12,8 +12,8 @@ export {
   encodeCap,
   INFRASTRUCTURE_COMMANDS,
   ownerHashFromPublicKey,
-  parseCaps,
   ProvisionedCaps,
+  parseCaps,
   RELATION_EXECUTE,
   RELATION_READ,
   RELATION_WRITE,
@@ -24,12 +24,10 @@ export {
   shareObject,
 } from "./auth.js";
 export {
-  ArgumentError,
-  Dispatcher,
-  parseArgs,
-  Receipt,
-  UnknownCommandError,
-} from "./dispatcher.js";
+  ACCEPTED_TITLES,
+  buildLxmHandler,
+  sealPolicyPayload,
+} from "./commands/lxm.js";
 export {
   buildRecord,
   buildReport,
@@ -40,6 +38,14 @@ export {
   RECORD_TTL,
   reportPayload,
 } from "./custody.js";
+export {
+  ArgumentError,
+  CommandRejected,
+  Dispatcher,
+  parseArgs,
+  Receipt,
+  UnknownCommandError,
+} from "./dispatcher.js";
 export {
   Envelope,
   EnvelopeError,
@@ -52,22 +58,35 @@ export {
 } from "./envelope.js";
 export { nodeFs } from "./fs/node.js";
 export {
-  buildHandlers,
-  DEFAULT_TTL,
-  ShareMount,
-} from "./handlers.js";
-export {
   gradeKey,
   isEligible,
   isValidGrade,
   STANDARD_GRADES,
 } from "./grades.js";
+export {
+  buildHandlers,
+  DEFAULT_TTL,
+  ShareMount,
+} from "./handlers.js";
+export {
+  DELIVERY_FULL_NAME,
+  deliveryDestinationHash,
+  MIN_PACKET_LENGTH,
+  PaperError,
+  parsePayload,
+  seal,
+  sealUri,
+  TITLE_DACAR_BATCH,
+  TITLE_DACAR_DELTA,
+  UnsealedPaper,
+  unseal,
+} from "./paper.js";
 export { sha256Hex } from "./sha256.js";
 export {
   Exchange,
   inDir,
-  ledgerDir,
   LoadResult,
+  ledgerDir,
   stagingDir,
   UnloadResult,
 } from "./sneakernet.js";
