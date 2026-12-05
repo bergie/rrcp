@@ -87,6 +87,15 @@ namespace RrcpTest {
 		};
 	}
 
+	// The parent directory of *path* ("" when there is no slash).
+	inline std::string parentOf(const std::string& path) {
+		size_t slash = path.find_last_of('/');
+		if (slash == std::string::npos) {
+			return ".";
+		}
+		return path.substr(0, slash);
+	}
+
 	// A temporary directory for spool tests, removed on destruction.
 	class TempDir {
 		public:
