@@ -62,6 +62,11 @@ namespace {
 		return out;
 	}
 
+
+	RNS::Bytes toRnsFixed(const Rrcp::Bytes& data) {
+		return RNS::Bytes(data.data(), data.size());
+	}
+
 	Rrcp::Bytes fixedPrivateKey(int seed) {
 		Rrcp::Bytes out;
 		for (int i = 0; i < 32; i++) {
@@ -364,6 +369,54 @@ void test_malformed_provision_rejected(void) {
 	TEST_ASSERT_EQUAL_STRING("b", labeled.labeled.at("books").at("write").c_str());
 }
 
+
+void test_multi_anchor_policy_authorizes_both_owners(void) {
+	// two owners, both anchored: grants from either authorize (§9.4
+	// provisioning pair semantics). Owner B uses a synthetic 16-byte
+	// anchor label — Dacar's anchor is just the issuer hash in the
+	// operation tuple, so a deterministic label exercises the same
+	// multi-anchor path as a second RNS identity would.
+	auto grantFile = readCapGrant();
+	Rrcp::Bytes ownerAHash = hexField(grantFile, "owner_hash");
+	Rrcp::Bytes ownerAKey = hexField(grantFile, "owner_public_key");
+	Rrcp::Bytes sender = peer(3);
+
+	Rrcp::Bytes ownerBHash = fixedPrivateKey(2);
+	ownerBHash.resize(16);
+	RNS::Cryptography::Ed25519PrivateKey::Ptr ownerBKey =
+		RNS::Cryptography::Ed25519PrivateKey::from_private_bytes(
+			Rrcp::toRns(fixedPrivateKey(2))
+		);
+	Rrcp::Bytes ownerBPub = Rrcp::fromRns(ownerBKey->public_key()->public_bytes());
+
+	std::map<std::string, Rrcp::Bytes> keys;
+	keys[Rrcp::bytesToHex(ownerAHash)] = ownerAKey;
+	keys[Rrcp::bytesToHex(ownerBHash)] = ownerBPub;
+	Rrcp::SharePolicy policy({ ownerAHash, ownerBHash }, SALT, keys);
+	Rrcp::ShareAuthority authorityA(
+		"notes", hexField(grantFile, "owner_private_key"), ownerAHash, SALT
+	);
+	Rrcp::ShareAuthority authorityB("notes", fixedPrivateKey(2), ownerBHash, SALT);
+	policy.authorize("sync-delta", authorityA.mint(Rrcp::RELATION_WRITE, sender), sender, "notes");
+	policy.authorize("sync-delta", authorityB.mint(Rrcp::RELATION_WRITE, sender), sender, "notes");
+}
+
+void test_fail_closed_policy_denies_everything(void) {
+	// §9.4: an empty anchor set builds a fail-closed policy — every
+	// authorize and every delta ingest is rejected until provisioned
+	auto grantFile = readCapGrant();
+	Rrcp::Bytes ownerHash = hexField(grantFile, "owner_hash");
+	Rrcp::ShareAuthority authority(
+		"notes", hexField(grantFile, "owner_private_key"), ownerHash, SALT
+	);
+	Rrcp::SharePolicy policy(std::vector<Rrcp::Bytes>(), SALT, std::map<std::string, Rrcp::Bytes>());
+	Rrcp::Bytes sender = peer(3);
+	TEST_ASSERT_THROW_RRCP(
+		policy.authorize("sync-delta", authority.mint(Rrcp::RELATION_WRITE, sender), sender, "notes")
+	);
+	TEST_ASSERT_THROW_RRCP(policy.applyPolicy(authority.mint(Rrcp::RELATION_WRITE, sender)));
+}
+
 int main(void) {
 	UNITY_BEGIN();
 	RUN_TEST(test_sync_verbs_map_to_relations);
@@ -379,5 +432,7 @@ int main(void) {
 	RUN_TEST(test_provisioned_caps_mint_interface);
 	RUN_TEST(test_wrong_grantee_token_fails_fast);
 	RUN_TEST(test_malformed_provision_rejected);
+	RUN_TEST(test_multi_anchor_policy_authorizes_both_owners);
+	RUN_TEST(test_fail_closed_policy_denies_everything);
 	return UNITY_END();
 }

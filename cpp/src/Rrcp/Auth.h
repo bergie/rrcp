@@ -204,9 +204,22 @@ namespace Rrcp {
 			// resolve through an externally populated keyring instead).
 			SharePolicy(const Bytes& ownerHash, const Bytes& salt, const Bytes& ownerPublicKey = Bytes());
 
+			// Multi-anchor policy (§9.4 provisioning pair): *anchors* are
+			// trusted issuer hashes, *ownerKeys* maps anchor hash → the
+			// issuer's 32-byte Ed25519 key (hex-keyed by convenience). An
+			// empty anchor set builds a fail-closed policy: every authorize
+			// fails until the receiver is provisioned.
+			SharePolicy(
+				const std::vector<Bytes>& anchors,
+				const Bytes& salt,
+				const std::map<std::string, Bytes>& ownerKeys = {}
+			);
+
 			Dacar::StateVector& state() { return _state; }
+			const Bytes& salt() const { return _salt; }
+			const std::vector<Bytes>& anchors() const { return _anchors; }
 			Dacar::Keyring& keyring() { return _keyring; }
-			Dacar::Engine& engine() { return _engine; }
+			Dacar::Engine* engine() { return _engine.get(); }
 
 			// Verify and apply a policy update (e.g. a REVOKE) into local
 			// state. Policy updates travel over any available channel —
@@ -251,12 +264,13 @@ namespace Rrcp {
 
 
 	private:
+			std::vector<Bytes> _anchors;
 			Bytes _ownerHash;
 			Bytes _salt;
 			Dacar::Config _config;
 			Dacar::StateVector _state;
 			Dacar::Keyring _keyring;
-			Dacar::Engine _engine;
+			std::unique_ptr<Dacar::Engine> _engine;
 	};
 
 	/*

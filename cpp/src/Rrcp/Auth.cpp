@@ -211,6 +211,40 @@ namespace Rrcp {
 
 	// -- SharePolicy ---------------------------------------------------------
 
+	SharePolicy::SharePolicy(
+		const std::vector<Bytes>& anchors,
+		const Bytes& salt,
+		const std::map<std::string, Bytes>& ownerKeys
+	) : _ownerHash(!anchors.empty() ? anchors.front() : Bytes()),
+		_salt(!salt.empty() ? salt : Bytes(Dacar::SALT_SIZE, 0)),
+		_anchors(anchors)
+	{
+		if (!_salt.empty() && _salt.size() != Dacar::SALT_SIZE) {
+			throw Error("a namespace salt is 32 bytes");
+		}
+		if (!anchors.empty()) {
+			Dacar::Set<RNS::Bytes> anchorSet;
+			for (const Bytes& anchor : anchors) {
+				if (anchor.size() != 16) {
+					throw Error("an owner hash is 16 bytes");
+				}
+				anchorSet.insert(toRns(anchor));
+			}
+			_config = Dacar::Config(anchorSet, toRns(_salt));
+			_engine = std::unique_ptr<Dacar::Engine>(new Dacar::Engine(_config, _state));
+		} // else: §9.4 fail closed — no anchors, no evaluation
+		for (const auto& entry : ownerKeys) {
+			Bytes hash;
+			if (!hexToBytes(entry.first, hash) || hash.size() != 16) {
+				throw Error("a keyring key is keyed by a 32-hex anchor hash");
+			}
+			if (entry.second.size() != 32) {
+				throw Error("an Ed25519 public key is 32 bytes");
+			}
+			_keyring.register_single(toRns(hash), toRns(entry.second));
+		}
+	}
+
 	SharePolicy::SharePolicy(const Bytes& ownerHash, const Bytes& salt, const Bytes& ownerPublicKey)
 		: _ownerHash(ownerHash),
 		_salt(salt),
@@ -218,7 +252,7 @@ namespace Rrcp {
 			Dacar::Set<RNS::Bytes>({ toRns(ownerHash) }),
 			toRns(salt)
 		),
-		_engine(_config, _state)
+		_engine(new Dacar::Engine(_config, _state))
 	{
 		if (ownerHash.size() != 16) {
 			throw Error("an owner hash is 16 bytes");
@@ -235,6 +269,11 @@ namespace Rrcp {
 	}
 
 	void SharePolicy::applyOperation(const Dacar::Operation& operation) {
+		if (!_engine) {
+			// §9.4: a receiver with no trust anchors fails closed —
+			// every Delta ingest is rejected until provisioned
+			throw AuthorizationError("no trust anchors — fail closed");
+		}
 		if (!_keyring.resolve(operation.issuer()) ||
 		    !Dacar::verify_operation(operation, _keyring)) {
 			throw AuthorizationError("policy operation signature verification failed");
@@ -265,6 +304,10 @@ namespace Rrcp {
 		const std::string& capValue,
 		const Bytes& senderHash
 	) {
+		if (!_engine) {
+			// §9.4: a receiver with no trust anchors fails closed
+			throw AuthorizationError("no trust anchors — fail closed");
+		}
 		Dacar::Operation operation = decodeCap(capValue);
 		if (operation.action() != Dacar::Action::GRANT) {
 			throw AuthorizationError("cap token is not a GRANT operation");
@@ -273,7 +316,7 @@ namespace Rrcp {
 			throw AuthorizationError("cap token signature verification failed");
 		}
 		_state.apply(operation);
-		if (!_engine.evaluate(objectId, relation, toRns(senderHash))) {
+		if (!_engine || !_engine->evaluate(objectId, relation, toRns(senderHash))) {
 			throw AuthorizationError(
 				"grantee lacks " + relation + " on " + objectId
 			);
@@ -286,6 +329,10 @@ namespace Rrcp {
 		const std::string& capValue,
 		const Bytes& senderHash
 	) {
+		if (!_engine) {
+			// §9.4: a receiver with no trust anchors fails closed
+			throw AuthorizationError("no trust anchors — fail closed");
+		}
 		// the Python twin applies the operation to a throwaway policy —
 		// a fresh SharePolicy holds no prior state, so the local CRDT state
 		// is intentionally not mutated here either
