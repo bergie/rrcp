@@ -333,10 +333,15 @@ class Transport:
         return response
 
     def _send_resource(self, link, data, timeout):
-        """Send a bulk job as an RNS Resource; True when fully delivered."""
+        """Send a bulk job as an RNS Resource; True when fully delivered.
+
+        auto-compression is off: microReticulum-class MCU nodes cannot
+        decompress bz2, so a compressed resource would strand the job on
+        the constrained tier — the wire format stays byte-exact instead.
+        """
         done = threading.Event()
         try:
-            resource = RNS.Resource(data, link, callback=lambda r: done.set())
+            resource = RNS.Resource(data, link, auto_compress=False, callback=lambda r: done.set())
         except Exception:  # pylint: disable=broad-except
             return False
         done.wait(timeout)
