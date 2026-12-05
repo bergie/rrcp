@@ -215,9 +215,9 @@ namespace Rrcp {
 		const std::vector<Bytes>& anchors,
 		const Bytes& salt,
 		const std::map<std::string, Bytes>& ownerKeys
-	) : _ownerHash(!anchors.empty() ? anchors.front() : Bytes()),
-		_salt(!salt.empty() ? salt : Bytes(Dacar::SALT_SIZE, 0)),
-		_anchors(anchors)
+	) : _anchors(anchors),
+		_ownerHash(!anchors.empty() ? anchors.front() : Bytes()),
+		_salt(!salt.empty() ? salt : Bytes(Dacar::SALT_SIZE, 0))
 	{
 		if (!_salt.empty() && _salt.size() != Dacar::SALT_SIZE) {
 			throw Error("a namespace salt is 32 bytes");

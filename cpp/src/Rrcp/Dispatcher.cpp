@@ -6,6 +6,8 @@
 
 #include "Dispatcher.h"
 
+#include <algorithm>
+
 #include <chrono>
 
 #include <cstdio>

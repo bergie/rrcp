@@ -6,6 +6,8 @@
 
 #include "Sneakernet.h"
 
+#include <algorithm>
+
 #include <ctime>
 
 #include "Grades.h"
