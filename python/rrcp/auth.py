@@ -305,19 +305,46 @@ class SharePolicy:
     """
 
     def __init__(self, owner_hash, salt=None, owner_public_key=None):
-        self.owner_hash = owner_hash
+        """*owner_hash* is one 16-byte anchor or a sequence of them; when a
+        sequence, *owner_public_key* is either a parallel sequence of
+        32-byte Ed25519 keys or a mapping ``{anchor_hash: key}``. An empty
+        anchor set builds a fail-closed policy: every authorize fails
+        until the receiver is provisioned (§9.4)."""
+        if isinstance(owner_hash, (bytes, bytearray)):
+            anchors = [bytes(owner_hash)]
+        else:
+            anchors = [bytes(anchor) for anchor in (owner_hash or [])]
+        self.anchors = tuple(anchors)
+        self.owner_hash = anchors[0] if anchors else None
         self.salt = bytes(salt) if salt is not None else bytes(SALT_SIZE)
         self.state = StateVector()
         self.keyring = Keyring()
         if owner_public_key is not None:
-            self.keyring.register_single(owner_hash, owner_public_key)
-        self.engine = Engine(
-            Config(
-                root_trust_anchors=frozenset({owner_hash}),
-                primary_salt=self.salt,
-            ),
-            self.state,
-        )
+            if isinstance(owner_public_key, dict):
+                for anchor, key in owner_public_key.items():
+                    self.keyring.register_single(bytes(anchor), bytes(key))
+            elif isinstance(owner_public_key, (bytes, bytearray)):
+                if len(anchors) != 1:
+                    raise ValueError(
+                        "a single public key anchors exactly one identity"
+                    )
+                self.keyring.register_single(anchors[0], bytes(owner_public_key))
+            else:
+                if len(owner_public_key) != len(anchors):
+                    raise ValueError(
+                        "one public key per anchored identity is required"
+                    )
+                for anchor, key in zip(anchors, owner_public_key):
+                    self.keyring.register_single(anchor, bytes(key))
+        self.engine = None
+        if self.anchors:
+            self.engine = Engine(
+                Config(
+                    root_trust_anchors=frozenset(self.anchors),
+                    primary_salt=self.salt,
+                ),
+                self.state,
+            )
 
     def apply_operation(self, operation):
         """Verify-on-ingest and apply one Dacar §5.3 operation into state.
@@ -328,6 +355,10 @@ class SharePolicy:
         the CRDT state may mutate. Raises :class:`AuthorizationError` —
         callers drop the delta, never silently accept it.
         """
+        if self.engine is None:
+            # §9.4: a receiver with no trust anchors fails closed —
+            # every Delta ingest is rejected until provisioned
+            raise AuthorizationError("no trust anchors — fail closed")
         if not verify_operation(operation, self.keyring):
             raise AuthorizationError("policy operation signature verification failed")
         self.state.apply(operation)
@@ -354,6 +385,9 @@ class SharePolicy:
         Raises :class:`AuthorizationError` when the cap token does not
         prove the grant.
         """
+        if self.engine is None:
+            # §9.4: a receiver with no trust anchors fails closed
+            raise AuthorizationError("no trust anchors — fail closed")
         operation = decode_cap(cap_value)
         if operation.action is not Action.GRANT:
             raise AuthorizationError("cap token is not a GRANT operation")

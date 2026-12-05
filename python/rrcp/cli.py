@@ -372,12 +372,22 @@ def build_core(args, identity_hash, identity=None):
     """
     import RNS
 
+    from .provisioning import policy_from_spool
+
     if identity is None:
         identity = RNS.Identity.from_file(args.identity)
     spool = Spool(args.spool)
     mounts, owner_hash, owner_public_key = build_mounts(args, spool, identity_hash)
     salt = bytes.fromhex(args.salt)
-    policy = SharePolicy(owner_hash, salt=salt, owner_public_key=owner_public_key)
+    # the spool's provisioning pair (§9.4) wins over CLI arguments when
+    # present: the state files are the durable out-of-band provisioning
+    policy = policy_from_spool(
+        args.spool,
+        owner_hash=owner_hash,
+        salt=salt,
+        owner_public_key=owner_public_key,
+        identity_hash=identity_hash,
+    )
     handlers = build_handlers(mounts, spool, identity_hash, policy=policy, identity=identity)
     dispatcher = Dispatcher(spool, policy, handlers)
     return spool, mounts, dispatcher
