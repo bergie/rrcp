@@ -27,7 +27,7 @@ dependencies = [
     # Capability tokens in the envelope `cap` field (SPEC.md §3.1, §5) are
     # signed Dacar operations; receivers verify them offline. Same library
     # the canonical RRCP authorization flow is specified against.
-    "dacar>=1.6.1",
+    "dacar>=1.8.1",
     # §4.1 primary convergence layer: RNS Link / Request / Resource.
     "rns>=1.0.0",
 ]

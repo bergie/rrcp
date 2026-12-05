@@ -34,6 +34,7 @@
 
 ### Changed
 
+- Dacar dependency floor raised to 1.8.1 across implementations (`dacar>=1.8.1` in Python, `@reticulum/dacar ^1.8.1` in JS; the C++ build tracks the 1.8.1 release through the sibling checkout / FetchContent). CI already resolved these versions; the floor now matches what the suite is verified against.
 - All CLIs now validate `--salt` as exactly 32 bytes (64 hex chars). Previously any hex was accepted and a wrong-length salt crashed later with an unhandled traceback when minting or verifying caps.
 - Contained handler failures are no longer silent: the dispatcher logs each rejected-by-exception job to stderr with its id, command, and exception summary (both implementations). Previously an unlogged handler failure was undiagnosable on a headless node.
 

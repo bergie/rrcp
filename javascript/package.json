@@ -39,7 +39,7 @@
   },
   "dependencies": {
     "@reticulum/core": "^0.10.0",
-    "@reticulum/dacar": "^1.6.1",
+    "@reticulum/dacar": "^1.8.1",
     "@reticulum/node": "^0.10.0"
   },
   "devDependencies": {
