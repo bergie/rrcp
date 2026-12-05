@@ -10,7 +10,8 @@
   },
   "files": [
     "src",
-    "bin"
+    "bin",
+    "README.md"
   ],
   "scripts": {
     "test": "node --test --test-isolation=none --test-force-exit test/*.test.js",

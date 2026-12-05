@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "rrcp"
 version = "0.2.0"
 description = "Python implementation of RRCP, a delay-tolerant store-and-forward spooling and remote execution protocol for Reticulum"
+readme = "README.md"
 license = { text = "CC0-1.0" }
 requires-python = ">=3.9"
 authors = [{ name = "Henri Bergius" }]

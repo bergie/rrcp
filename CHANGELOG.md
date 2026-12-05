@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Package READMEs for both published implementations (`python/README.md`, `javascript/README.md`) — per-implementation dependency tables, CLI tool summaries, module maps, and test instructions, mirroring the dacar repository's per-package docs and linking back to the root README. `python/pyproject.toml` now declares `readme = "README.md"` and `javascript/package.json` lists `README.md` in `files`, so PyPI (via the wheel's `Description-Content-Type` metadata) and npm (via the tarball) both render the README on the package pages, which previously showed none.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added
