@@ -27,6 +27,8 @@ import {
   SharePolicy,
 } from "../auth.js";
 import { Dispatcher } from "../dispatcher.js";
+import { nodeFs } from "../fs/node.js";
+import { policyFromSpool } from "../provisioning.js";
 import { Envelope } from "../envelope.js";
 import { buildHandlers } from "../handlers.js";
 import { Spool } from "../spool.js";
@@ -180,7 +182,14 @@ async function runDaemon(options, parsed) {
   );
   const salt = hexToBytes(String(options.salt));
   const { ownerHash, ownerPublicKey } = await resolveOwner(options);
-  const policy = new SharePolicy(ownerHash, salt, ownerPublicKey);
+  // the spool's provisioning pair (§9.4) wins over CLI arguments when
+  // present: the state files are the durable out-of-band provisioning
+  const policy = await policyFromSpool(nodeFs, String(options.spool), {
+    ownerHash,
+    salt,
+    ownerPublicKey,
+    identityHash: identity.identityHash,
+  });
   const handlers = buildHandlers(
     /** @type {Record<string, ShareMount>} */ (mounts),
     spool,

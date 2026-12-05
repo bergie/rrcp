@@ -94,6 +94,11 @@ export class Receipt {
     // link-based convergence layers so CCS/report records reach the
     // peer instead of an unroutable identity hash
     this.senderDestinationHash = senderDestinationHash;
+    // for §9 cmd=lxm jobs the handler surfaces the unsealed paper
+    // contents here: {title, source, content} — hosts whose policy
+    // store lives above the dispatcher apply the same verified
+    // operations themselves (§5 receipt, §9.1)
+    this.paper = arguments[2]?.paper ?? {};
   }
 
   toString() {
@@ -241,6 +246,7 @@ export class Dispatcher {
         durationMs,
       });
     }
+    const context = { senderHash, senderDestinationHash, paper: null };
     const { status, reason } = await this._run(
       envelope,
       path,
@@ -248,6 +254,7 @@ export class Dispatcher {
       bearer,
       senderHash,
       senderDestinationHash,
+      context,
     );
     const durationMs = Date.now() - started;
     // every terminal state consumes the job from rx/
@@ -266,6 +273,7 @@ export class Dispatcher {
       size,
       durationMs,
       senderDestinationHash,
+      paper: context.paper ?? undefined,
     });
   }
 
@@ -279,7 +287,7 @@ export class Dispatcher {
    * @param {Uint8Array|null} senderHash
    * @returns {Promise<{ status: string, reason?: string }>}
    */
-  async _run(envelope, _path, now, bearer, senderHash, senderDestinationHash) {
+  async _run(envelope, _path, now, bearer, senderHash, senderDestinationHash, context) {
     // Replay marker: digest over the FULL serialized envelope, not just
     // the payload. A retransmitted job has byte-identical serialization
     // and is deduplicated; a new job that merely carries an identical
@@ -357,8 +365,8 @@ export class Dispatcher {
     // 4. Allowlisted handler execution; handler failures are contained.
     // Handlers receive the connection context (link-attested sender
     // identity hash and the sender's transport destination hash) so
-    // reply jobs are addressed to a routable destination.
-    const context = { senderHash, senderDestinationHash };
+    // reply jobs are addressed to a routable destination; handlers may
+    // deposit per-job receipt fields (the §9 unsealed paper) into it.
     try {
       await handler(envelope, args, context);
     } catch (error) {

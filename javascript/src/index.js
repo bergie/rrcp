@@ -91,3 +91,15 @@ export {
   UnloadResult,
 } from "./sneakernet.js";
 export { SEEN_HORIZON_SECONDS, Spool, SpoolError } from "./spool.js";
+export {
+  ANCHORS_FILE,
+  SALT_FILE,
+  ProvisioningError,
+  anchorsPath,
+  loadAnchors,
+  loadSalt,
+  policyFromSpool,
+  saltPath,
+  writeAnchors,
+  writeSalt,
+} from "./provisioning.js";

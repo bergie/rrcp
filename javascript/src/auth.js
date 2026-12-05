@@ -262,22 +262,58 @@ export class ShareAuthority {
  */
 export class SharePolicy {
   /**
-   * @param {Uint8Array} ownerHash
+   * Receiver-side replicated policy for shares under one namespace salt.
+   *
+   * `ownerHash` is one 16-byte anchor or an array of them (§9.4
+   * provisioning pair); with an array, `ownerPublicKey` is either a Map
+   * keyed by 16-byte anchor hash or an array parallel to the anchors.
+   * An empty anchor array builds a fail-closed policy: every authorize
+   * and every delta ingest throws until the receiver is provisioned.
+   *
+   * @param {Uint8Array|Uint8Array[]} ownerHash
    * @param {Uint8Array} [salt]
-   * @param {Uint8Array} [ownerPublicKey] 64-byte public key for the keyring
+   * @param {Uint8Array|Uint8Array[]|Map<Uint8Array,Uint8Array>} [ownerPublicKey]
    */
   constructor(ownerHash, salt, ownerPublicKey) {
-    this.ownerHash = ownerHash;
+    const anchors = Array.isArray(ownerHash) ? ownerHash : [ownerHash];
+    this.anchors = anchors;
+    this.ownerHash = anchors[0] ?? null;
     this.salt = salt ? new Uint8Array(salt) : new Uint8Array(SALT_SIZE);
     this.state = new StateVector();
     this.keyring = new Keyring();
     if (ownerPublicKey) {
-      this.keyring.registerSingle(ownerHash, ownerPublicKey);
+      if (ownerPublicKey instanceof Map) {
+        for (const [anchor, key] of ownerPublicKey) {
+          this.keyring.registerSingle(anchor, key);
+        }
+      } else if (Array.isArray(ownerPublicKey)) {
+        if (ownerPublicKey.length !== anchors.length) {
+          throw new Error("one public key per anchored identity is required");
+        }
+        for (let i = 0; i < anchors.length; i++) {
+          this.keyring.registerSingle(anchors[i], ownerPublicKey[i]);
+        }
+      } else {
+        if (anchors.length !== 1) {
+          throw new Error("a single public key anchors exactly one identity");
+        }
+        this.keyring.registerSingle(anchors[0], ownerPublicKey);
+      }
     }
-    this.engine = new Engine(
-      new Config({ rootTrustAnchors: [ownerHash], primarySalt: this.salt }),
-      this.state,
-    );
+    this.engine = null;
+    if (anchors.length > 0) {
+      this.engine = new Engine(
+        new Config({ rootTrustAnchors: anchors, primarySalt: this.salt }),
+        this.state,
+      );
+    } // else: §9.4 fail closed — no anchors, no evaluation
+  }
+
+  /** §9.4: a receiver with no trust anchors fails closed. */
+  #failClosed() {
+    if (!this.engine) {
+      throw new AuthorizationError("no trust anchors — fail closed");
+    }
   }
 
   /**
@@ -290,6 +326,7 @@ export class SharePolicy {
    * @param {import("@reticulum/dacar").Operation} operation
    */
   async applyOperation(operation) {
+    this.#failClosed();
     if (!(await verifyOperation(operation, this.keyring))) {
       throw new AuthorizationError(
         "policy operation signature verification failed",
@@ -337,6 +374,7 @@ export class SharePolicy {
    * @param {Uint8Array} senderHash
    */
   async authorizeObject(objectId, relation, capValue, senderHash) {
+    this.#failClosed();
     const operation = decodeCap(capValue);
     if (operation.action !== Action.GRANT) {
       throw new AuthorizationError("cap token is not a GRANT operation");

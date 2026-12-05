@@ -39,7 +39,7 @@ export const ACCEPTED_TITLES = new Set([TITLE_DACAR_DELTA, TITLE_DACAR_BATCH]);
  * @returns {(envelope: any, args: Record<string, string>, context?: any) => Promise<void>}
  */
 export function buildLxmHandler(policy, localIdentity, options = {}) {
-  return async function lxm(envelope, _args, _context) {
+  return async function lxm(envelope, _args, context) {
     /** @type {import("../paper.js").UnsealedPaper} */
     let unsealed;
     try {
@@ -47,6 +47,19 @@ export function buildLxmHandler(policy, localIdentity, options = {}) {
     } catch (error) {
       if (!(error instanceof PaperError)) throw error;
       throw new CommandRejected("unseal-failed");
+    }
+    if (context) {
+      // §5 receipt, §9.1: the unsealed contents surface on the receipt
+      // regardless of dispatch outcome, so hosts whose policy store
+      // lives above the dispatcher (e.g. a graph-owned Dacar store) can
+      // apply the same verified operations
+      context.paper = {
+        title: unsealed.title,
+        source: Array.from(unsealed.sourceHash)
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join(""),
+        content: unsealed.content,
+      };
     }
     if (!ACCEPTED_TITLES.has(unsealed.title)) {
       throw new CommandRejected("title-denied");
