@@ -38,6 +38,17 @@ namespace Rrcp {
 		Bytes senderDestinationHash;
 	};
 
+	// A handler rejects the job; *reason* becomes the xferlog disposition.
+	// Handlers use this for terminal rejections the dispatcher itself
+	// cannot judge (e.g. the §9 ``lxm`` handler's ``unseal-failed`` and
+	// ``title-denied``) — the same vocabulary the CCS/rejection records
+	// use.
+	class CommandRejected : public Error {
+		public:
+			explicit CommandRejected(const std::string& reason) : Error(reason), reason(reason) {}
+			const std::string reason;
+	};
+
 	// The allowlist: registered handlers are the only executable commands.
 	using Handler = std::function<void(
 		const Envelope&,

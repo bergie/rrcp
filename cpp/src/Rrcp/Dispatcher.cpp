@@ -252,6 +252,8 @@ namespace Rrcp {
 		context.senderDestinationHash = senderDestinationHash;
 		try {
 			handlerEntry->second(envelope, args, context);
+		} catch (const CommandRejected& rejection) {
+			return { "rejected", rejection.reason };
 		} catch (const std::exception&) {
 			// contained, but never silent: an unlogged handler failure is
 			// undiagnosable on a headless node

@@ -25,7 +25,7 @@ Both shipped implementations cover the core protocol slice:
 - Crash-safe spool directories with atomic-rename transitions, TTL expiry, custody, and replay `seen/` markers (§2, §4)
 - Dacar-backed capability tokens on every envelope — no test bypass; receivers verify caps offline against a keyring plus replicated policy state, with LWW revocation (§3.1, §5)
 - Folder sync as the primary workload: share manifests, version vectors, sync-pull/sync-delta verbs, conflict-name preservation, and strictly-newer-only deletions (§6)
-- Grant & policy sync as the sealed-payload workload: Dacar capability grants and revocations travel as LXMF paper messages (`cmd=lxm`, §9) over every convergence layer — including sneakernet — with the delta's own signature as the sole authority on the grant. Shipped in the Python and JavaScript dispatchers; the C++ MCU tier rejects `cmd=lxm` fail-closed until it gains the paper-crypto primitives
+- Grant & policy sync as the sealed-payload workload: Dacar capability grants and revocations travel as LXMF paper messages (`cmd=lxm`, §9) over every convergence layer — including sneakernet — with the delta's own signature as the sole authority on the grant. Shipped in all three dispatchers (the C++ MCU tier builds the container on microReticulum's crypto suite)
 - Execution dispatcher with allowlisted handlers and `xferlog` accounting (§5)
 - RNS Link/Request/Resource convergence-layer transport (§4.1), with cross-language Python↔JavaScript interop tests
 

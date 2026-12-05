@@ -272,10 +272,120 @@ void test_unknown_command_rejected(void) {
 	TEST_ASSERT_EQUAL_STRING("unknown-cmd", receipts[0].reason.c_str());
 }
 
+
+void test_lxm_handler_merges_verified_delta(void) {
+	// §9 pipeline: the sealed paper payload rides the envelope, the
+	// dispatcher authorizes the rrcp:cmd:lxm execute grant, the handler
+	// unseals with the node identity, and the delta merges into policy
+	RNS::Identity receiver(true);
+	Rrcp::Bytes receiverPrv;
+	Rrcp::hexToBytes(
+		"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+		"2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+		receiverPrv
+	);
+	TEST_ASSERT_TRUE(receiver.load_private_key(Rrcp::toRns(receiverPrv)));
+	RNS::Identity paperSender(true);
+	Rrcp::Bytes senderPrv;
+	Rrcp::hexToBytes(
+		"4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60"
+		"6162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80",
+		senderPrv
+	);
+	TEST_ASSERT_TRUE(paperSender.load_private_key(Rrcp::toRns(senderPrv)));
+
+	fixture->dispatcher->handlers()["lxm"] = Rrcp::buildLxmHandler(
+		fixture->policy.get(), receiver
+	);
+	Rrcp::Bytes grantee = RrcpTest::peerBytes();
+	Rrcp::Bytes payload = Rrcp::sealPolicyPayload(
+		receiver,
+		paperSender,
+		{ fixture->authority->mint(Rrcp::RELATION_WRITE, grantee) },
+		1795679520.0
+	);
+	Rrcp::Bytes senderHash = Rrcp::fromRns(paperSender.hash());
+	fixture->receive(fixture->makeEnvelope(
+		{
+			{ "cmd", "lxm" },
+			{ "args", "" },
+			{ "cap", fixture->authority->mintCommand("lxm", senderHash) },
+			{ "src", Rrcp::bytesToHex(senderHash) },
+		},
+		payload
+	));
+	std::vector<Rrcp::Receipt> receipts = fixture->dispatch("sneakernet", senderHash);
+	TEST_ASSERT_EQUAL_STRING("delivered", receipts[0].status.c_str());
+	TEST_ASSERT_TRUE(fixture->policy->engine().evaluate(
+		Rrcp::shareObject("notes"), Rrcp::RELATION_WRITE, grantee
+	));
+}
+
+void test_lxm_revocation_after_grant_wins(void) {
+	RNS::Identity receiver(true);
+	Rrcp::Bytes receiverPrv;
+	Rrcp::hexToBytes(
+		"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+		"2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+		receiverPrv
+	);
+	TEST_ASSERT_TRUE(receiver.load_private_key(Rrcp::toRns(receiverPrv)));
+	RNS::Identity paperSender(true);
+	Rrcp::Bytes senderPrv;
+	Rrcp::hexToBytes(
+		"4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60"
+		"6162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80",
+		senderPrv
+	);
+	TEST_ASSERT_TRUE(paperSender.load_private_key(Rrcp::toRns(senderPrv)));
+
+	fixture->dispatcher->handlers()["lxm"] = Rrcp::buildLxmHandler(
+		fixture->policy.get(), receiver
+	);
+	Rrcp::Bytes grantee = RrcpTest::peerBytes();
+	Rrcp::Bytes senderHash = Rrcp::fromRns(paperSender.hash());
+	fixture->receive(fixture->makeEnvelope(
+		{
+			{ "cmd", "lxm" },
+			{ "args", "" },
+			{ "cap", fixture->authority->mintCommand("lxm", senderHash) },
+			{ "src", Rrcp::bytesToHex(senderHash) },
+		},
+		Rrcp::sealPolicyPayload(
+			receiver,
+			paperSender,
+			{ fixture->authority->mint(Rrcp::RELATION_WRITE, grantee) },
+			1795679520.0
+		)
+	));
+	fixture->dispatch("sneakernet", senderHash);
+	// the revocation rides grade 0 and flips the LWW state
+	fixture->receive(fixture->makeEnvelope(
+		{
+			{ "cmd", "lxm" },
+			{ "args", "" },
+			{ "cap", fixture->authority->mintCommand("lxm", senderHash) },
+			{ "src", Rrcp::bytesToHex(senderHash) },
+			{ "grade", "0" },
+		},
+		Rrcp::sealPolicyPayload(
+			receiver,
+			paperSender,
+			{ fixture->authority->revoke(Rrcp::RELATION_WRITE, grantee) },
+			1795679530.0
+		)
+	));
+	std::vector<Rrcp::Receipt> receipts = fixture->dispatch("sneakernet", senderHash);
+	TEST_ASSERT_EQUAL_STRING("delivered", receipts[0].status.c_str());
+	TEST_ASSERT_FALSE(fixture->policy->engine().evaluate(
+		Rrcp::shareObject("notes"), Rrcp::RELATION_WRITE, grantee
+	));
+}
+
 void test_lxm_command_rejected_fail_closed(void) {
-	// SPEC.md §9 policy sync: the MCU tier has no X25519/Fernet paper
-	// primitives yet, so cmd=lxm is never allowlisted here — fail closed
-	// with unknown-cmd rather than accepting an unverifiable payload
+	// SPEC.md §9: cmd=lxm is only allowlisted when the node wires
+	// buildLxmHandler — an allowlist without it fails closed with
+	// unknown-cmd rather than accepting an unverifiable payload
 	fixture->receive(fixture->makeEnvelope({ { "cmd", "lxm" }, { "args", "" } }));
 	std::vector<Rrcp::Receipt> receipts = fixture->dispatch();
 	TEST_ASSERT_EQUAL_STRING("rejected", receipts[0].status.c_str());
@@ -415,6 +525,8 @@ int main(void) {
 	RUN_TEST(test_read_relation_not_valid_for_write_command);
 	RUN_TEST(test_unknown_command_rejected);
 	RUN_TEST(test_lxm_command_rejected_fail_closed);
+	RUN_TEST(test_lxm_handler_merges_verified_delta);
+	RUN_TEST(test_lxm_revocation_after_grant_wins);
 	RUN_TEST(test_share_scoped_command_without_share_rejected);
 	RUN_TEST(test_malformed_args_rejected);
 	RUN_TEST(test_handler_error_contained);

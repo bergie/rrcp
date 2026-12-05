@@ -6,6 +6,8 @@
 
 #include "Handlers.h"
 
+#include <cstdio>
+
 #include <ctime>
 
 #include "Custody.h"
@@ -225,7 +227,7 @@ namespace Rrcp {
 
 	Envelope manifestEnvelope(
 		SyncEngine& engine,
-		ShareAuthority& authority,
+		CapMinter& authority,
 		const std::string& identityHash,
 		const std::string& peerHash,
 		uint32_t ttl,
@@ -255,7 +257,7 @@ namespace Rrcp {
 
 	Envelope deltaEnvelope(
 		Spool& spool,
-		ShareAuthority& authority,
+		CapMinter& authority,
 		const std::string& identityHash,
 		const std::string& peerHash,
 		const std::string& share,
@@ -280,6 +282,104 @@ namespace Rrcp {
 		Envelope envelope(fields, payload);
 		spool.enqueue(envelope);
 		return envelope;
+	}
+
+	// ---- §9: the lxm sealed-paper delivery handler ----
+
+	namespace {
+
+		void applyDelta(SharePolicy& policy, const Bytes& content) {
+			if (content.empty()) {
+				throw AuthorizationError("delta payload is empty");
+			}
+			Dacar::Operation operation;
+			try {
+				operation = Dacar::Operation::from_payload(toRns(content));
+			} catch (const std::exception&) {
+				throw AuthorizationError("malformed delta payload");
+			}
+			policy.applyOperation(operation);
+		}
+
+	} // namespace
+
+	Handler buildLxmHandler(
+		SharePolicy* policy,
+		const RNS::Identity& localIdentity,
+		const IdentityResolver& resolver
+	) {
+		return [policy, localIdentity, resolver](
+			const Envelope& envelope,
+			const std::map<std::string, std::string>& args,
+			const HandlerContext& context
+		) {
+			(void)args;
+			(void)context;
+			UnsealedPaper unsealed;
+			try {
+				unsealed = unseal(envelope.payload, localIdentity, resolver);
+			} catch (const PaperError&) {
+				throw CommandRejected("unseal-failed");
+			}
+			if (unsealed.title == TITLE_DACAR_DELTA) {
+				applyDelta(*policy, unsealed.content);
+				return;
+			}
+			if (unsealed.title == TITLE_DACAR_BATCH) {
+				// every element verified and applied individually, invalid
+				// ones dropped alone (Dacar SPEC §11.2.4)
+				std::vector<Bytes> elements;
+				try {
+					elements = msgpackArrayElements(unsealed.content);
+				} catch (const PaperError&) {
+					throw CommandRejected("malformed-batch");
+				}
+				size_t merged = 0;
+				for (const Bytes& element : elements) {
+					try {
+						applyDelta(*policy, element);
+						merged++;
+					} catch (const AuthorizationError& error) {
+						// dropped alone, never silent
+						std::fprintf(
+							stderr,
+							"rrcpd: lxm batch element dropped on job %s: %s\n",
+							envelope.id().c_str(),
+							error.what()
+						);
+					}
+				}
+				if (merged == 0) {
+					throw CommandRejected("batch-empty");
+				}
+				return;
+			}
+			throw CommandRejected("title-denied");
+		};
+	}
+
+	Bytes sealPolicyPayload(
+		const RNS::Identity& recipient,
+		const RNS::Identity& sender,
+		const std::vector<std::string>& tokens,
+		double timestamp
+	) {
+		std::vector<Bytes> decoded;
+		for (const std::string& token : tokens) {
+			Dacar::Operation operation = decodeCap(token);
+			decoded.push_back(fromRns(operation.to_payload()));
+		}
+		if (decoded.empty()) {
+			throw Error("at least one policy token is required");
+		}
+		if (decoded.size() == 1) {
+			return seal(
+				recipient, sender, TITLE_DACAR_DELTA, decoded[0], std::map<std::string, Bytes>(), timestamp
+			);
+		}
+		return seal(
+			recipient, sender, TITLE_DACAR_BATCH, packBinArray(decoded), std::map<std::string, Bytes>(), timestamp
+		);
 	}
 
 }

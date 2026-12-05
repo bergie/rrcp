@@ -6,6 +6,8 @@
 // versa, so the two ports and the upstream format stay interoperable.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 
 import {
@@ -234,3 +236,89 @@ function hexToBytes(hex) {
     bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   return bytes;
 }
+
+// ---- committed cross-language fixtures (python/scripts/generate_fixtures.py)
+
+const FIXTURE_DIR = join(import.meta.dirname, "fixtures");
+
+/** @returns {Record<string, string>} */
+function readKeys() {
+  const keys = {};
+  for (const line of readFileSync(
+    join(FIXTURE_DIR, "paper-keys.txt"),
+    "utf-8",
+  ).split("\n")) {
+    const eq = line.indexOf("=");
+    if (eq > 0) keys[line.slice(0, eq)] = line.slice(eq + 1);
+  }
+  return keys;
+}
+
+test("committed fixture: clear packet signature and payload verify cross-language", async () => {
+  const keys = readKeys();
+  const sender = await Identity.fromPrivateKey(
+    hexToBytes(keys.sender_private_key),
+  );
+  const recipient = await Identity.fromPrivateKey(
+    hexToBytes(keys.recipient_private_key),
+  );
+  const clear = new Uint8Array(
+    readFileSync(join(FIXTURE_DIR, "paper-delta.lxm")),
+  );
+  assert.deepEqual(
+    await deliveryDestinationHash(recipient),
+    hexToBytes(keys.recipient_delivery_destination_hash),
+  );
+  // the clear form: dest_hash(16) || source_hash(16) || signature(64) || payload
+  assert.deepEqual(clear.subarray(16, 32), sender.identityHash);
+  const packedPayload = clear.subarray(2 * 16 + 64);
+  const hashedPart = new Uint8Array(32 + packedPayload.length);
+  hashedPart.set(clear.subarray(0, 16), 0);
+  hashedPart.set(clear.subarray(16, 32), 16);
+  hashedPart.set(packedPayload, 32);
+  const messageHash = hexToBytes(sha256Hex(hashedPart));
+  const signedPart = new Uint8Array(hashedPart.length + messageHash.length);
+  signedPart.set(hashedPart, 0);
+  signedPart.set(messageHash, hashedPart.length);
+  assert.equal(
+    await sender.validate(clear.subarray(32, 32 + 64), signedPart),
+    true,
+  );
+  const decoded = MicroMsgPack.decode(packedPayload);
+  assert.equal(Math.abs(decoded[0] - Number(keys.timestamp)) < 1e-6, true);
+  assert.equal(new TextDecoder().decode(decoded[1]), keys.title);
+  assert.deepEqual(new Uint8Array(decoded[2]), hexToBytes(keys.delta_hex));
+  // the sealed round trip with the pinned recipient key also unseals
+  const packet = await seal(recipient, sender, {
+    title: keys.title,
+    content: new Uint8Array(decoded[2]),
+    timestamp: Number(keys.timestamp),
+  });
+  const unsealed = await unseal(packet, recipient, {
+    identityResolver: async () => sender,
+  });
+  assert.equal(unsealed.title, keys.title);
+  assert.deepEqual(unsealed.content, hexToBytes(keys.delta_hex));
+  assert.equal(unsealed.signatureValid, true);
+});
+
+test("committed fixture: batch container round-trips", async () => {
+  const keys = readKeys();
+  const batch = new Uint8Array(
+    readFileSync(join(FIXTURE_DIR, "paper-batch.lxm")),
+  );
+  // the batch fixture is the deterministic CLEAR form (the ephemeral X25519
+  // seal is not reproducible), so unpack the container directly
+  const decoded = MicroMsgPack.decode(batch.subarray(2 * 16 + 64));
+  assert.equal(new TextDecoder().decode(decoded[1]), keys.batch_title);
+  const elements = MicroMsgPack.decode(decoded[2]);
+  assert.equal(elements.length, 2);
+  assert.deepEqual(
+    new Uint8Array(elements[0]),
+    hexToBytes(keys.batch_delta_1_hex),
+  );
+  assert.deepEqual(
+    new Uint8Array(elements[1]),
+    hexToBytes(keys.batch_delta_2_hex),
+  );
+});

@@ -206,6 +206,7 @@ namespace Rrcp {
 
 			Dacar::StateVector& state() { return _state; }
 			Dacar::Keyring& keyring() { return _keyring; }
+			Dacar::Engine& engine() { return _engine; }
 
 			// Verify and apply a policy update (e.g. a REVOKE) into local
 			// state. Policy updates travel over any available channel —

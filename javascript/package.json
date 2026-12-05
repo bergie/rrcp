@@ -42,6 +42,9 @@
     "@reticulum/dacar": "^1.6.1",
     "@reticulum/node": "^0.10.0"
   },
+  "devDependencies": {
+    "@reticulum/lxmf": "^0.10.2"
+  },
   "bin": {
     "rrcp": "bin/rrcp.js",
     "rrcpd": "bin/rrcpd.js",

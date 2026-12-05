@@ -8,6 +8,7 @@ uses identity-level encryption (the same X25519 ECDH + Fernet suite
 process still exercises the exact wire form.
 """
 
+import os
 import unittest
 
 import RNS
@@ -187,6 +188,40 @@ class UpstreamInterop(unittest.TestCase):
             timestamp=T0,
         )
         self.assertLess(len(packet), 2048)
+
+
+class FixtureParity(unittest.TestCase):
+    """The committed paper fixtures reproduce byte-for-byte (§9)."""
+
+    REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    FIXTURE_DIR = os.path.join(REPO, "javascript", "test", "fixtures")
+
+    def _keys(self):
+        keys = {}
+        with open(os.path.join(self.FIXTURE_DIR, "paper-keys.txt")) as handle:
+            for line in handle.read().splitlines():
+                key, sep, value = line.partition("=")
+                if sep:
+                    keys[key] = value
+        return keys
+
+    def test_clear_fixture_reproduces_byte_for_byte(self):
+        keys = self._keys()
+        sender = RNS.Identity(create_keys=False)
+        sender.load_private_key(bytes.fromhex(keys["sender_private_key"]))
+        recipient = RNS.Identity(create_keys=False)
+        recipient.load_private_key(bytes.fromhex(keys["recipient_private_key"]))
+        delta = bytes.fromhex(keys["delta_hex"])
+        packet = paper.pack_lxmf(
+            recipient,
+            sender,
+            paper.TITLE_DACAR_DELTA,
+            delta,
+            {},
+            float(keys["timestamp"]),
+        )
+        with open(os.path.join(self.FIXTURE_DIR, "paper-delta.lxm"), "rb") as handle:
+            self.assertEqual(packet, handle.read())
 
 
 if __name__ == "__main__":

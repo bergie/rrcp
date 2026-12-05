@@ -18,8 +18,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import RNS
+import msgpack
 
 from rrcp import Envelope, RELATION_WRITE, ShareAuthority
+from rrcp import paper
 from rrcp.custody import build_record, ccs_payload, report_payload
 from rrcp.sync.delta import DeltaWriter
 from rrcp.sync.index import FileEntry, SyncIndex
@@ -188,6 +190,74 @@ def generate(base):
     report.fields["id"] = "cc000002"
     with open(os.path.join(base, "custody-report.rrcp"), "wb") as handle:
         handle.write(report.serialize())
+
+    # §9 paper container — the DETERMINISTIC clear LXMF packet (the
+    # ephemeral X25519 seal itself is not reproducible, so the committed
+    # fixture is the clear form; ports verify the Ed25519 signature and
+    # unpack the payload against these bytes, then round-trip their own
+    # seal with the pinned recipient key). Fixed identities, fixed
+    # timestamp, deterministic Ed25519 → byte-identical on every run.
+    # The private keys are clamped X25519 scalars (RFC 7748: bits 0..2 of
+    # byte 0 clear, bit 254 set, bit 255 clear): the microReticulum C++
+    # port's Curve25519::eval does not clamp the scalar at use, so only
+    # pre-clamped key material derives the same public key in both
+    # implementations. Ed25519 seeds need no clamping.
+    def _clamped(sixty_four):
+        blob = bytearray(sixty_four)
+        blob[0] &= 0xF8
+        blob[31] = (blob[31] & 0x7F) | 0x40
+        return bytes(blob)
+
+    paper_sender = RNS.Identity(create_keys=False)
+    paper_sender.load_private_key(_clamped(bytes(range(64))))
+    paper_recipient = RNS.Identity(create_keys=False)
+    paper_recipient.load_private_key(_clamped(bytes((i * 7 + 3) % 256 for i in range(64))))
+    paper_delta = bytes((i * 13 + 5) % 256 for i in range(170))  # typical §5.3 size
+    paper_timestamp = 1795679520.0
+    clear_delta = paper.pack_lxmf(
+        paper_recipient,
+        paper_sender,
+        paper.TITLE_DACAR_DELTA,
+        paper_delta,
+        {},
+        paper_timestamp,
+    )
+    batch = [
+        bytes((i * 13 + 5) % 256 for i in range(170)),
+        bytes((i * 11 + 9) % 256 for i in range(170)),
+    ]
+    clear_batch = paper.pack_lxmf(
+        paper_recipient,
+        paper_sender,
+        paper.TITLE_DACAR_BATCH,
+        msgpack.packb(batch),
+        {},
+        paper_timestamp,
+    )
+    with open(os.path.join(base, "paper-delta.lxm"), "wb") as handle:
+        handle.write(clear_delta)
+    with open(os.path.join(base, "paper-batch.lxm"), "wb") as handle:
+        handle.write(clear_batch)
+    keys = {
+        "sender_private_key": paper_sender.get_private_key().hex(),
+        "sender_public_key": paper_sender.get_public_key().hex(),
+        "sender_identity_hash": paper_sender.hash.hex(),
+        "recipient_private_key": paper_recipient.get_private_key().hex(),
+        "recipient_public_key": paper_recipient.get_public_key().hex(),
+        "recipient_identity_hash": paper_recipient.hash.hex(),
+        "recipient_delivery_destination_hash": paper.delivery_destination_hash(
+            paper_recipient
+        ).hex(),
+        "title": paper.TITLE_DACAR_DELTA,
+        "batch_title": paper.TITLE_DACAR_BATCH,
+        "timestamp": str(paper_timestamp),
+        "delta_hex": paper_delta.hex(),
+        "batch_delta_1_hex": batch[0].hex(),
+        "batch_delta_2_hex": batch[1].hex(),
+    }
+    with open(os.path.join(base, "paper-keys.txt"), "w") as handle:
+        for key, value in keys.items():
+            handle.write(f"{key}={value}\n")
 
 
 if __name__ == "__main__":
