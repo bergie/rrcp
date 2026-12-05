@@ -12,13 +12,13 @@ The full wire format, spool layout, sync protocol, and authorization rules are s
 |----------|------|------|
 | Python   | [`python/`](python/) | Canonical reference implementation (`rrcpd` daemon, RNS transport) |
 | JavaScript | [`javascript/`](javascript/) | Portable ESM port (browser-compatible via injectable filesystem adapters) |
-| C++ | `cpp/` (planned) | microReticulum-class MCU nodes |
+| C++ | [`cpp/`](cpp/) | microReticulum-class MCU nodes (ESP32-S3) and native platforms; CMake + PlatformIO, links the Dacar C++ library |
 
 Python is the interoperability reference: other ports ensure byte-level wire compatibility with it across grades, envelope codec, spool layout, sync index/version vectors, the sync-delta codec, and authorization.
 
 ## Current scope
 
-Both shipped implementations cover the core protocol slice:
+All three shipped implementations cover the core protocol slice:
 
 - Priority grades and lexicographic spool ordering (§2)
 - ndb-style `.rrcp` envelope codec with SHA-256 payload verification (§3)
@@ -27,15 +27,16 @@ Both shipped implementations cover the core protocol slice:
 - Folder sync as the primary workload: share manifests, version vectors, sync-pull/sync-delta verbs, conflict-name preservation, and strictly-newer-only deletions (§6)
 - Grant & policy sync as the sealed-payload workload: Dacar capability grants and revocations travel as LXMF paper messages (`cmd=lxm`, §9) over every convergence layer — including sneakernet — with the delta's own signature as the sole authority on the grant. Shipped in all three dispatchers (the C++ MCU tier builds the container on microReticulum's crypto suite)
 - Execution dispatcher with allowlisted handlers and `xferlog` accounting (§5)
-- RNS Link/Request/Resource convergence-layer transport (§4.1), with cross-language Python↔JavaScript interop tests
+- RNS Link/Request/Resource convergence-layer transport (§4.1), with cross-language Python↔JavaScript and Python↔C++ interop tests
+- Sneakernet convergence layer (§4.3): removable media as a bearer, no network or daemons
 
-The repository-wide guide for two-node `rrcpd` folder sync — provisioning, Dacar namespaces, RNS interfaces, running both sides, and troubleshooting — lives in [`docs/file-sync.md`](docs/file-sync.md). The grant-sync guide — Dacar policy deltas as sealed paper jobs over the spool, published with `dacar spool publish`, dispatched by every port — lives in [`docs/grant-sync.md`](docs/grant-sync.md). The sneakernet convergence layer (§4.3) — removable media as a bearer, no network or daemons — is covered in [`docs/sneakernet.md`](docs/sneakernet.md).
+The repository-wide guide for two-node `rrcpd` folder sync — provisioning, Dacar namespaces, RNS interfaces, running both sides, and troubleshooting — lives in [`docs/file-sync.md`](docs/file-sync.md). The grant-sync guide — Dacar policy deltas as sealed paper jobs over the spool, published with `dacar spool publish`, dispatched by every port — lives in [`docs/grant-sync.md`](docs/grant-sync.md). The sneakernet convergence layer (§4.3) — removable media as a bearer, no network or daemons — is covered in [`docs/sneakernet.md`](docs/sneakernet.md), and the execution dispatcher and its allowlisted remote-command handlers in [`docs/remote-exec.md`](docs/remote-exec.md).
 
 ## Development
 
 ```
-make install   # set up both implementations
-make test      # run test suites for both
+make install   # set up the Python and JavaScript implementations
+make test      # run test suites for all three
 ```
 
-See the language directories for per-implementation details. Design notes and conventions shared across ports are in [`AGENTS.md`](AGENTS.md).
+The C++ port needs no install step beyond its toolchain (CMake or PlatformIO; the sibling [`dacar`](https://github.com/bergie/dacar) checkout supplies the Dacar C++ library); its native suites run via `make test-cpp` and the ESP32-S3 firmware target via `pio run -e esp32s3` in `cpp/`. See the language directories for per-implementation details. Design notes and conventions shared across ports are in [`AGENTS.md`](AGENTS.md).

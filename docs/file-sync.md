@@ -2,7 +2,7 @@
 
 This guide walks through a working two-node folder sync using the reference Python implementation (`python/rrcpd`). It reflects the live setup used to verify the daemon: two nodes exchanging manifests, pull requests, and deltas over Reticulum, with every job authorized by Dacar capability tokens.
 
-For the protocol itself, read `SPEC.md`. For the JavaScript library, see the last section — there is no JS daemon yet, but the same wiring is exercised by the interop test.
+For the protocol itself, read `SPEC.md`. The JavaScript port ships the same daemons (`javascript/bin/rrcpd.js`, `rrcp-gateway.js`) with identical flags; see the last section.
 
 ## How it fits together
 
@@ -15,7 +15,7 @@ An RRCP sync node is one `rrcpd` process owning:
 
 Nodes talk the §6.2 verb loop: each side periodically sends a **sync-manifest** (its sorted file index with version vectors); the receiver compares vectors, pulls what it misses (`sync-pull`), pushes what the sender lacks (`sync-delta`), and answers every manifest with its own manifest (flagged `no_ack=1`) so one-sided edits are discovered in both directions. Replies are addressed to the sender of the triggering job, so a node with no `--peer` configured still syncs as long as someone connects to it.
 
-In this reference provisioning every participating node holds the share owner key and mints its own capability tokens; receivers verify the tokens offline against the owner's pinned public key. Finer-grained key distribution (per-peer grants issued by a single owner) is future work — see "Adding a peer" below.
+In this reference provisioning every participating node holds the share owner key and mints its own capability tokens; receivers verify the tokens offline against the owner's pinned public key. Finer-grained key distribution — per-peer grants issued by a single owner and propagated to nodes over the mesh — is what [grant-sync.md](grant-sync.md) covers (RRCP §9): the spool carries the owner's signed Dacar deltas as sealed `cmd=lxm` paper jobs, and every port's dispatcher verifies and merges them into its local policy state.
 
 ## Prerequisites
 
@@ -181,7 +181,7 @@ rrcpd --spool spool-c --share notes --share-root ~/notes-c \
       --peer 096f0e32eff4d7d050690ce5a29eec70
 ```
 
-`--cap` labels each token with the relation it grants (`read`, `write`, or `execute` for remote-execution commands like `rss-fetch`); at startup the daemon verifies every share-relation token against the pinned owner key and checks it actually grants this node on the share, so a mistyped or stale token fails fast instead of producing jobs every receiver rejects. Grant/revocation propagation through the mesh is future work — until then, revoked tokens must be re-provisioned by restarting the affected node without them.
+`--cap` labels each token with the relation it grants (`read`, `write`, or `execute` for remote-execution commands like `rss-fetch`); at startup the daemon verifies every share-relation token against the pinned owner key and checks it actually grants this node on the share, so a mistyped or stale token fails fast instead of producing jobs every receiver rejects. Grant/revocation propagation through the mesh is covered by [grant-sync.md](grant-sync.md) (RRCP §9): the owner publishes signed Dacar deltas as sealed `cmd=lxm` paper jobs, and every port's dispatcher unseals, verifies, and merges them into its replicated policy state — revocations take effect through LWW without re-provisioning.
 
 ## Multiple shares
 
@@ -209,7 +209,7 @@ Every job names its share, and the §5 Dacar authorization evaluates against the
 
 ## JavaScript implementation
 
-The JS port is a browser-portable library (injectable filesystem adapter, `@reticulum/*` transport): `javascript/src/` mirrors the Python modules one-to-one and cross-language parity is enforced by fixtures. For Node.js daemon-style usage, mirror the wiring in `javascript/test/interop.test.js` — it boots `Reticulum`, creates the transport, wires `buildHandlers` into a `Dispatcher`, and syncs with a real Python peer over an RNS TCP link (that test is the python↔js interop proof). Its `buildHandlers` routes by share over a `ShareMount` map, exactly like the Python daemon.
+The JS port is a browser-portable library (injectable filesystem adapter, `@reticulum/*` transport): `javascript/src/` mirrors the Python modules one-to-one and cross-language parity is enforced by fixtures. The same `rrcpd`/`rrcp-gateway` daemon CLIs ship as `javascript/bin/*.js` with the same flags as the Python ones (`--no-stamps` opts out of the RNS 1.6.2 announce PoW, whose node fast-stamp engine the daemons install on boot); the `javascript/test/interop.test.js` suite still proves the python↔js wire parity directly, booting `Reticulum`, wiring `buildHandlers` into a `Dispatcher`, and syncing with a real Python peer over an RNS TCP link. Its `buildHandlers` routes by share over a `ShareMount` map, exactly like the Python daemon.
 
 ## Troubleshooting
 

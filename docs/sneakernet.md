@@ -116,7 +116,7 @@ rrcp --spool spool-boat --identity boat.identity --owner-key owner.identity \
   --cmd sync-delta --share notes --flag custody --grade W
 ```
 
-The job moves to the spool's `custody/` when the stick departs and stays there until the receiver's Compressed Custody Signal (§4.2) returns on a later visit; the stick's `delivered/` ledger meanwhile prevents re-offering content the peer already took. Note the reference implementation does not yet emit CCS records on any bearer — a custody job is retained (and never re-sent by mistake thanks to the ledger) until acking lands.
+The job moves to the spool's `custody/` when the stick departs and stays there until the receiver's Compressed Custody Signal (§4.2) returns on a later visit; the stick's `delivered/` ledger meanwhile prevents re-offering content the peer already took. The link transports (§4.1) already emit CCS and disposition-report records — the sneakernet bearer does not yet, so over stick-only routes a custody job is retained (and never re-sent by mistake thanks to the ledger) until acking lands there too.
 
 Deltas applied while offline are exact: version vectors and `.sync-conflict-*` preservation (§6.1) handle the concurrent edits that multi-day latency guarantees.
 
