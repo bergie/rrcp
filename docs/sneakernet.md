@@ -120,6 +120,10 @@ The job moves to the spool's `custody/` when the stick departs and stays there u
 
 Deltas applied while offline are exact: version vectors and `.sync-conflict-*` preservation (§6.1) handle the concurrent edits that multi-day latency guarantees.
 
+## Carrying grants on the stick
+
+Dacar policy rides the same trip: grant and revocation deltas travel as sealed LXMF paper messages (`cmd=lxm`, SPEC §9) alongside the file-sync jobs — revocations at grade `0`, so they ride every trip, and grants at `G`. The seal carries the payload's entire confidentiality and authenticity story on a shared stick: the spool is inspectable at rest, the sealed packet is not. A node with no policy state yet fails closed; the initial trust anchors arrive as out-of-band provisioning (§9.4), never from the stick's unsealed traffic. Envelope TTLs for policy jobs are sized to the receivers' Dacar intake horizon — the same math as the `--eta-minutes` guard above, with a much longer horizon.
+
 ## Options worth knowing
 
 - `--mode load` / `--mode unload` — run one phase only (e.g. load on departure, unload on arrival, when you know the direction).
