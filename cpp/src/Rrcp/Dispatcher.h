@@ -78,10 +78,11 @@ namespace Rrcp {
 	// Consumes ``rx/`` jobs through the §5 pipeline. *policy* is a
 	// SharePolicy and is mandatory — there is no unauthenticated dispatch
 	// path. *handlers* maps ``cmd`` names to handlers; this is the
-	// allowlist.
+	// allowlist. *now* of -1 means wall clock (tests pin it for
+	// determinism, mirroring the Python port).
 	class Dispatcher {
 		public:
-			Dispatcher(Spool* spool, SharePolicy* policy, std::map<std::string, Handler> handlers);
+			Dispatcher(Spool* spool, SharePolicy* policy, std::map<std::string, Handler> handlers, int64_t now = -1);
 
 			// Allowlist access (the Python port mutates
 			// dispatcher.handlers in tests and daemon setup).
@@ -138,6 +139,7 @@ namespace Rrcp {
 			Spool* _spool;
 			SharePolicy* _policy;
 			std::map<std::string, Handler> _handlers;
+			int64_t _now;
 	};
 
 }

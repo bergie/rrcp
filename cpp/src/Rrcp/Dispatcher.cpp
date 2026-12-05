@@ -63,10 +63,11 @@ namespace Rrcp {
 		return bearer == "sneakernet" || bearer == "paper";
 	}
 
-	Dispatcher::Dispatcher(Spool* spool, SharePolicy* policy, std::map<std::string, Handler> handlers)
+	Dispatcher::Dispatcher(Spool* spool, SharePolicy* policy, std::map<std::string, Handler> handlers, int64_t now)
 		: _spool(spool),
 		_policy(policy),
-		_handlers(std::move(handlers))
+		_handlers(std::move(handlers)),
+		_now(now)
 	{}
 
 	std::vector<Receipt> Dispatcher::processRx(
@@ -104,7 +105,7 @@ namespace Rrcp {
 		const Bytes& senderDestinationHash
 	) {
 		long started = monotonicMs();
-		int64_t stamp = now >= 0 ? now : int64_t(time(nullptr));
+		int64_t stamp = now >= 0 ? now : (_now >= 0 ? _now : int64_t(time(nullptr)));
 		size_t size = _spool->fs()->fileSize(path);
 		std::string name = path;
 		size_t slash = name.find_last_of('/');
