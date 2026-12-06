@@ -25,7 +25,7 @@ To avoid collisions with standard Reticulum utilities (`rncp`, `rnsh`, `rnpath`,
 
 ### Workload Profiles
 
-RRCP's core (§2–§5, §7) is deliberately application-agnostic: it transports opaque payloads and enforces capabilities, never learning what any particular workload means. Workload semantics live in **profiles** — normative companion documents registered in the §10 registry — each defining its commands, payload format, grade/TTL mapping, and Dacar scope convention without growing this specification. The shipped profiles are Folder Sync (§6) and Grant & Policy Sync (§9); email retrieval/delivery, Signal K history queries, and OPDS book retrieval are registered as proposed, awaiting their own profile documents.
+RRCP's core (§2–§5, §7) is deliberately application-agnostic: it transports opaque payloads and enforces capabilities, never learning what any particular workload means. Workload semantics live in **profiles** — normative companion documents registered in the §10 registry — each defining its commands, payload format, grade/TTL mapping, and Dacar scope convention without growing this specification. The shipped profiles are Folder Sync (§6) and Grant & Policy Sync (§9); Mail retrieval & delivery is specified as a draft profile ([profiles/mail.md](profiles/mail.md)); Signal K history queries and OPDS book retrieval are registered as proposed, awaiting their own profile documents.
 
 ## 2. Spool Directory Architecture (`/sys/spool/rrcp`)
 
@@ -226,8 +226,8 @@ RRCP never parses profile payloads; the spool carries opaque payloads and enforc
 |--------|---------|----------|
 | Shipped | Bidirectional Folder Sync (`sync-*`) | [`profiles/file-sync.md`](profiles/file-sync.md) |
 | Shipped | Grant & Policy Sync (`cmd=lxm`) | [`profiles/grant-sync.md`](profiles/grant-sync.md) |
-| Proposed | Mail retrieval & delivery | — (awaiting profile document) |
+| Draft | Mail retrieval & delivery (`mail-*`) | [`profiles/mail.md`](profiles/mail.md) |
 | Proposed | Signal K history queries | — (awaiting profile document) |
 | Proposed | OPDS book query & retrieval | — (awaiting profile document) |
 
-Proposed entries name an intent only; their semantics, payloads, and scopes are undefined until their own profile documents land. Proposing an entry in this table is not a specification act.
+Proposed entries name an intent only; their semantics, payloads, and scopes are undefined until their own profile documents land. Proposing an entry in this table is not a specification act. A Draft entry has a profile document but awaits its first reference implementation; Shipped marks implemented profiles.
