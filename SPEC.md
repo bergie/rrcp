@@ -53,6 +53,8 @@ Every queued job in `tx/`, `custody/`, and `rx/` is stored as a single self-cont
 - `<unix_ts_hex8>`: 8-character lowercase hex UNIX epoch timestamp (seconds).
 - `<id8>`: 8-character lowercase hex random/sequence identifier ensuring filename uniqueness.
 
+The spool directories above hold *jobs*. Workload profiles that synchronize *state objects* rather than one-shot transfers classify those objects into the retention classes of §2.3; the classes govern what a profile stores in its own profile-owned storage (a gateway's canonical content store, e.g. `profiles/content-sync.md` §1) and how jobs move it — never the layout of the RRCP spool itself.
+
 ### 2.2 Standard Priority Grades
 
 | Grade | Class | Typical Bearer Policy | Intended Workloads |
@@ -61,6 +63,22 @@ Every queued job in `tx/`, `custody/`, and `rx/` is stored as a single self-cont
 | `A` | Priority | LoRa, BLE, Cellular, Wi-Fi | LXMF messages, sync-manifest / sync-pull triggers, NomadNet page requests |
 | `G` | Normal | BLE, Metered Satellite, Cellular, Wi-Fi | Folder sync deltas (`sync-delta`), rngit commits, kosync progress |
 | `W` | Bulk | Unmetered Wi-Fi / Cheap Cellular | Wallabag/RSS `rnews` batches, pre-split EPUB bundles, media attachments |
+
+### 2.3 Retention & Deduplication Classes
+
+A spool exists so that intermittent links never lose data and never accumulate stale backlogs. Beyond envelope `ttl` (§3.1) and replay protection (`seen/`, §5), workload profiles that synchronize **state objects** rather than one-shot transfers classify each object into one of three retention classes. The classes are generic spool semantics — any profile may use them — and each maps onto machinery the core already provides. Class semantics are transport-invisible: envelopes carry the class and its keys as profile-defined `args` (`class=`, `key=`, `rev=`, `expires=`, `cursor=`), validated by the profile's handlers (§10).
+
+| Class | Semantics | Sync after prolonged downtime | Typical objects |
+|-------|-----------|-------------------------------|-----------------|
+| `replace` | **Latest-wins state.** Only the newest snapshot matters. The producer stores the object at one fixed, deterministic key and every update overwrites it in place, bumping a monotonic revision counter (`rev`). | The client downloads only the single latest revision — a 30-day absence downloads one snapshot, not 30. | Weather forecasts, tide tables, feed indices, mailbox snapshots |
+| `ttl` | **Time-bounded active events.** Keyed by a canonical event ID with an explicit `expires_at` timestamp; updates overwrite the existing record in place. Expired or downgraded events are pruned — or tombstoned — by the producer before they ever sync. | The client receives only currently-valid events; staleness is never transported. | Hazard alerts, delivery failures, presence announcements |
+| `append` | **Cursor-deduplicated log.** A time-ordered stream of past-but-still-valid items. The producer deduplicates by a canonical item identity (normalized GUID, link hash, or Message-ID) and consumers track a per-slot cursor. | A configurable catch-up window/cap bounds how far behind a reconnecting client may run; a long-absent client resumes at a defined point instead of drowning in backlog. | Feed entries, mailbox deliveries, commit streams |
+
+Normative rules shared by all three:
+
+- A `replace` producer MUST deliver the latest revision only. A client holding `rev=N-1` and offered `rev=N` applies it in place; intermediate revisions are never queued and never transported.
+- A `ttl` producer MUST prune records past `expires_at` (and SHOULD replace downgraded records with a terminal state rather than silently delete them, so the *fact* of the change propagates) before enqueueing. A `ttl` envelope that expires in transit behaves like any expired job (§3.1).
+- An `append` producer MUST deduplicate by the class's canonical identity before enqueueing — its own `seen/`-equivalent — and MUST honor a catch-up cap: a pull from behind the retention horizon delivers from the client's cursor forward up to the cap, plus the window's starting cursor so the client knows what it missed.
 
 ## 3. Envelope Wire Format (`.rrcp` Bundle)
 
