@@ -4,7 +4,7 @@ A delay-tolerant, priority-graded store-and-forward spooling and remote executio
 
 RRCP borrows the proven patterns of [UUCP](https://wikipedia.org/wiki/UUCP) (priority grades `0`/`A`/`G`/`W`, bearer-aware link policies, remote execution), [NNCP](https://www.nncpgo.org/) (self-contained spool envelopes, replay protection, sneakernet portability), and [DTN Bundle Protocol v7](https://www.rfc-editor.org/rfc/rfc9171.html) (per-envelope TTL, hop-by-hop custody, resumable transfer) and applies them to modern mesh use: file transfer, folder sync, and remote commands over intermittent bearers like LoRa, BLE, and Wi-Fi — as well as direct TCP links whenever a path happens to be up.
 
-The full wire format, spool layout, transport, and authorization rules are specified in [`SPEC.md`](SPEC.md), the single normative document for the protocol core. Workload semantics live in normative profile documents registered in the SPEC.md §10 registry: [`profiles/file-sync.md`](profiles/file-sync.md) and [`profiles/grant-sync.md`](profiles/grant-sync.md).
+The full wire format, spool layout, transport, and authorization rules are specified in [`SPEC.md`](SPEC.md), the single normative document for the protocol core. Workload semantics live in normative profile documents registered in the SPEC.md §10 registry: [`profiles/file-sync.md`](profiles/file-sync.md), [`profiles/grant-sync.md`](profiles/grant-sync.md), and the draft [`profiles/content-sync.md`](profiles/content-sync.md) (feeds, web articles, weather, hazards — the retention classes of SPEC.md §2.3 in practice).
 
 ## Implementations
 

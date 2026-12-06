@@ -245,6 +245,7 @@ RRCP never parses profile payloads; the spool carries opaque payloads and enforc
 | Shipped | Bidirectional Folder Sync (`sync-*`) | [`profiles/file-sync.md`](profiles/file-sync.md) |
 | Shipped | Grant & Policy Sync (`cmd=lxm`) | [`profiles/grant-sync.md`](profiles/grant-sync.md) |
 | Draft | Mail retrieval & delivery (`mail-*`) | [`profiles/mail.md`](profiles/mail.md) |
+| Draft | Content Sync — feeds, web articles, weather, hazards (`content-*`) | [`profiles/content-sync.md`](profiles/content-sync.md) |
 | Proposed | Signal K history queries | — (awaiting profile document) |
 | Proposed | OPDS book query & retrieval | — (awaiting profile document) |
 
