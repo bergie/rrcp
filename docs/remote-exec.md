@@ -8,6 +8,18 @@ the entries as Markdown notes into your synced share, so results land
 in your Obsidian vault (or any folder-sync share) through the ordinary
 sync-delta path and propagate to every node of the share.
 
+It is the **reactive exception**, not the default. The Content Sync
+profile ([`profiles/content-sync.md`](../profiles/content-sync.md)) is
+the provisioned model: a gateway fetches subscribed feeds, weather,
+and hazard sources **proactively on its own schedule** so the content
+is ready in its store when any client drains the spool — clients never
+wait on an internet fetch at sync time. `rss-fetch` remains the
+on-demand fulfillment path for a user-initiated request (tapped link,
+manual sync), and its per-URL seen-state makes scheduled repeats cheap.
+For bulk article bodies, weather slots, and hazard alerts, use the
+`content-*` profile verbs; `rss-fetch` suits the ask-and-deliver
+note-into-share shape.
+
 This guide reflects a live-verified setup: a local HTTP feed, a
 gateway, and a sync node; the requested items appeared as notes within
 seconds.
