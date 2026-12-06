@@ -4,7 +4,7 @@ A delay-tolerant, priority-graded store-and-forward spooling and remote executio
 
 RRCP borrows the proven patterns of [UUCP](https://wikipedia.org/wiki/UUCP) (priority grades `0`/`A`/`G`/`W`, bearer-aware link policies, remote execution), [NNCP](https://www.nncpgo.org/) (self-contained spool envelopes, replay protection, sneakernet portability), and [DTN Bundle Protocol v7](https://www.rfc-editor.org/rfc/rfc9171.html) (per-envelope TTL, hop-by-hop custody, resumable transfer) and applies them to modern mesh use: file transfer, folder sync, and remote commands over intermittent bearers like LoRa, BLE, and Wi-Fi — as well as direct TCP links whenever a path happens to be up.
 
-The full wire format, spool layout, sync protocol, and authorization rules are specified in [`SPEC.md`](SPEC.md), which is the single normative document for all implementations.
+The full wire format, spool layout, transport, and authorization rules are specified in [`SPEC.md`](SPEC.md), the single normative document for the protocol core. Workload semantics live in normative profile documents registered in the SPEC.md §10 registry: [`profiles/file-sync.md`](profiles/file-sync.md) and [`profiles/grant-sync.md`](profiles/grant-sync.md).
 
 ## Implementations
 
@@ -24,8 +24,8 @@ All three shipped implementations cover the core protocol slice:
 - ndb-style `.rrcp` envelope codec with SHA-256 payload verification (§3)
 - Crash-safe spool directories with atomic-rename transitions, TTL expiry, custody, and replay `seen/` markers (§2, §4)
 - Dacar-backed capability tokens on every envelope — no test bypass; receivers verify caps offline against a keyring plus replicated policy state, with LWW revocation (§3.1, §5)
-- Folder sync as the primary workload: share manifests, version vectors, sync-pull/sync-delta verbs, conflict-name preservation, and strictly-newer-only deletions (§6)
-- Grant & policy sync as the sealed-payload workload: Dacar capability grants and revocations travel as LXMF paper messages (`cmd=lxm`, §9) over every convergence layer — including sneakernet — with the delta's own signature as the sole authority on the grant. Shipped in all three dispatchers (the C++ MCU tier builds the container on microReticulum's crypto suite)
+- Folder sync as the primary workload: share manifests, version vectors, sync-pull/sync-delta verbs, conflict-name preservation, and strictly-newer-only deletions (§6, [`profiles/file-sync.md`](profiles/file-sync.md))
+- Grant & policy sync as the sealed-payload workload: Dacar capability grants and revocations travel as LXMF paper messages (`cmd=lxm`, §9, [`profiles/grant-sync.md`](profiles/grant-sync.md)) over every convergence layer — including sneakernet — with the delta's own signature as the sole authority on the grant. Shipped in all three dispatchers (the C++ MCU tier builds the container on microReticulum's crypto suite)
 - Execution dispatcher with allowlisted handlers and `xferlog` accounting (§5)
 - RNS Link/Request/Resource convergence-layer transport (§4.1), with cross-language Python↔JavaScript and Python↔C++ interop tests
 - Sneakernet convergence layer (§4.3): removable media as a bearer, no network or daemons

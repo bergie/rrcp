@@ -25,7 +25,7 @@ One command per courier visit, `rrcp-sneakernet <mount>` (share and authorizatio
 
 **Load — the node feeds the stick.** Eligible `tx/` jobs (grade within `--max-grade`, size within `--max-bytes`, not expiring before `--eta-minutes`, not already in the receiver's ledger) are copied onto `in/`. Custody-flagged jobs move to the spool's `custody/` until the CCS walks back on a later trip; unflagged jobs are consumed like on any other bearer.
 
-With `--for <peer identity hash>` the command also acts as the daemon-equivalent of a scan interval: it scans every mounted share, queues changed content as a `G`-grade delta and a fresh `A`-grade manifest addressed to the peer, and drains them onto the stick. That makes a sneakernet endpoint fully standalone — no `rrcpd`, no Reticulum config, nothing but the mount command. Reply jobs the dispatcher generates (sync-pulls, reply manifests) are picked up by the load phase automatically, so a round trip carries the full §6.2 verb loop in both directions.
+With `--for <peer identity hash>` the command also acts as the daemon-equivalent of a scan interval: it scans every mounted share, queues changed content as a `G`-grade delta and a fresh `A`-grade manifest addressed to the peer, and drains them onto the stick. That makes a sneakernet endpoint fully standalone — no `rrcpd`, no Reticulum config, nothing but the mount command. Reply jobs the dispatcher generates (sync-pulls, reply manifests) are picked up by the load phase automatically, so a round trip carries the full sync verb loop (§6.2, `profiles/file-sync.md`) in both directions.
 
 ## Addressing a sneakernet peer
 
@@ -118,11 +118,11 @@ rrcp --spool spool-boat --identity boat.identity --owner-key owner.identity \
 
 The job moves to the spool's `custody/` when the stick departs and stays there until the receiver's Compressed Custody Signal (§4.2) returns on a later visit; the stick's `delivered/` ledger meanwhile prevents re-offering content the peer already took. The link transports (§4.1) already emit CCS and disposition-report records — the sneakernet bearer does not yet, so over stick-only routes a custody job is retained (and never re-sent by mistake thanks to the ledger) until acking lands there too.
 
-Deltas applied while offline are exact: version vectors and `.sync-conflict-*` preservation (§6.1) handle the concurrent edits that multi-day latency guarantees.
+Deltas applied while offline are exact: version vectors and `.sync-conflict-*` preservation (§6.1, `profiles/file-sync.md`) handle the concurrent edits that multi-day latency guarantees.
 
 ## Carrying grants on the stick
 
-Dacar policy rides the same trip: grant and revocation deltas travel as sealed LXMF paper messages (`cmd=lxm`, SPEC §9) alongside the file-sync jobs — revocations at grade `0`, so they ride every trip, and grants at `G`. The seal carries the payload's entire confidentiality and authenticity story on a shared stick: the spool is inspectable at rest, the sealed packet is not. A node with no policy state yet fails closed; the initial trust anchors arrive as out-of-band provisioning (§9.4), never from the stick's unsealed traffic. Envelope TTLs for policy jobs are sized to the receivers' Dacar intake horizon — the same math as the `--eta-minutes` guard above, with a much longer horizon.
+Dacar policy rides the same trip: grant and revocation deltas travel as sealed LXMF paper messages (`cmd=lxm`, SPEC §9) alongside the file-sync jobs — revocations at grade `0`, so they ride every trip, and grants at `G`. The seal carries the payload's entire confidentiality and authenticity story on a shared stick: the spool is inspectable at rest, the sealed packet is not. A node with no policy state yet fails closed; the initial trust anchors arrive as out-of-band provisioning (§9.4, `profiles/grant-sync.md`), never from the stick's unsealed traffic. Envelope TTLs for policy jobs are sized to the receivers' Dacar intake horizon — the same math as the `--eta-minutes` guard above, with a much longer horizon.
 
 ## Options worth knowing
 

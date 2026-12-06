@@ -23,11 +23,9 @@ To avoid collisions with standard Reticulum utilities (`rncp`, `rnsh`, `rnpath`,
 - `rrx` — Enqueue a remote execution request (`X.*` equivalent).
 - `rrstat` — Inspect spool queues, priority grades, custody state, and `xferlog` accounting.
 
-### Primary Reference Workload: Bidirectional Folder Sync
+### Workload Profiles
 
-RRCP defines Folder Sync (`sync-*` commands) as its foundational built-in workload, providing lightweight file synchronization for Markdown notes, rngit working trees, and configuration directories across embedded devices (ESP32-S3 / T-Deck Max), mobile hosts, and always-on smart-hosts without requiring continuous connectivity or heavy CRDT runtimes.
-
-A secondary built-in workload, Grant & Policy Sync (§9), carries Dacar capability operations — grants, revocations, trust anchors — as sealed LXMF Paper Messages over the same spool, giving a node's capability store delay-tolerant convergence over bearers the policy plane's own transports (RFed broadcast, direct LXMF) cannot reach: air-gapped devices, sneakernet sticks, and constrained radios offline for days.
+RRCP's core (§2–§5, §7) is deliberately application-agnostic: it transports opaque payloads and enforces capabilities, never learning what any particular workload means. Workload semantics live in **profiles** — normative companion documents registered in the §10 registry — each defining its commands, payload format, grade/TTL mapping, and Dacar scope convention without growing this specification. The shipped profiles are Folder Sync (§6) and Grant & Policy Sync (§9); email retrieval/delivery, Signal K history queries, and OPDS book retrieval are registered as proposed, awaiting their own profile documents.
 
 ## 2. Spool Directory Architecture (`/sys/spool/rrcp`)
 
@@ -161,56 +159,14 @@ When a job lands in `rx/`:
 1. **Deduplication:** Check if `seen/<sha256>` (or `seen/<src>-<id>`) exists. If present, delete the duplicate from `rx/` and send a duplicate CCS ACK if custody was requested.
 2. **Expiration Check:** If `now > created + ttl`, delete the job and emit `REPORT_DELETION` (`reason=expired`) if `report-del` is set.
 3. **Dacar Authorization:** Verify `cap` via factotum (`proto=dacar role=verify`) against the job's `src`, `cmd`, and `args` (e.g. `scope=rrcp:sync:notes`). Reject unauthorized jobs immediately.
-4. **Allowlisted Handler Execution:** Dispatch `cmd` to the registered local handler (e.g. NoFlo subgraph or native C++ worker) — the built-in set covers the §6.2 sync verbs, the §4.2 CCS and §3.1 report records, and the §9 `lxm` sealed-payload delivery handler. Arbitrary shell execution is forbidden. A handler may reject the job with a terminal reason (`unseal-failed`, `title-denied`, `batch-empty`) that surfaces in the xferlog and CCS vocabulary.
-5. **Receipt:** The dispatcher hands the convergence layer a per-job receipt: `id`, `src`, `cmd`, `grade`, `status` (`delivered`/`duplicate`/`expired`/`rejected`, with `reason`), size, duration, the §3.1 flag echoes, the link-attested sender, and — for `cmd=lxm` jobs (§9.1) — the unsealed paper contents (`title`, `source` hash, plaintext content), so hosts whose policy store lives above the dispatcher can apply the same verified operations themselves.
+4. **Allowlisted Handler Execution:** Dispatch `cmd` to the registered local handler (e.g. NoFlo subgraph or native C++ worker) — the built-in set covers the registered profile handlers (§6 sync verbs, §9 `lxm` sealed-payload delivery) and the §4.2 CCS and §3.1 report records. Arbitrary shell execution is forbidden. A handler may reject the job with a terminal reason (`unseal-failed`, `title-denied`, `batch-empty`) that surfaces in the xferlog and CCS vocabulary.
+5. **Receipt:** The dispatcher hands the convergence layer a per-job receipt: `id`, `src`, `cmd`, `grade`, `status` (`delivered`/`duplicate`/`expired`/`rejected`, with `reason`), size, duration, the §3.1 flag echoes, the link-attested sender, and — for `cmd=lxm` jobs (§9.1, [profiles/grant-sync.md](profiles/grant-sync.md)) — the unsealed paper contents (`title`, `source`, plaintext content), so hosts whose policy store lives above the dispatcher can apply the same verified operations themselves.
 6. **Commit:** Create `seen/<sha256>`, remove the `.rrcp` file from `rx/`, and emit `REPORT_DELIVERY` (`cmd=rrcp-report`) if `report-deliv` is set.
 7. **Accounting (`state/xferlog`):** Append a single audit line recording `timestamp peer bytes duration_ms bearer grade cmd status`.
 
-## 6. Phase 1 Workload: Bidirectional Folder Sync (`sync-*`)
+## 6. Workload Profile: Bidirectional Folder Sync (`sync-*`)
 
-Folder Sync synchronizes named directory shares (e.g. `share=notes`, `share=rngit-lilleoe`) across nodes using flat sorted manifests, per-node version vectors, and atomic file replacement.
-
-### 6.1 Share Configuration & Index (`/sys/spool/rrcp/state/sync-<share>.ndb`)
-
-Each synced share maintains a plain-text ndb index sorted lexicographically by relative path:
-
-```text
-share=notes
-root=/notes
-node=tdeck
-seq=42
-max_file_bytes=65536
-ignore=.* *.tmp *.sync-conflict-*
-
-path=gear/anchor-watch.md sha256=9a1f... mtime=1795679000 size=1420 ver=tdeck:12,lilleoe:8 deleted=0
-path=logbook/2026-11-26.md sha256=3c8b... mtime=1795679410 size=2890 ver=tdeck:13,lilleoe:8 deleted=0
-```
-
-- **Version Vectors (`ver`):** Comma-separated `<node>:<counter>` pairs tracking causal edit history per file.
-- **Tombstones (`deleted=1`):** Deleted files remain in the index with `deleted=1` and an incremented version counter for 42 days (3,628,800 s) so offline nodes propagate deletions reliably before garbage collection.
-- **Host Coexistence (Syncthing / Obsidian):** Outbound scanners MUST ignore `.syncthing.*.tmp`, `.stfolder`, and `.stversions`. Inbound writers MUST stage files to `<root>/.rrcp-tmp/<id>` and execute atomic `rename()` so external watchers never observe partial files.
-
-### 6.2 Sync Protocol Verbs (`cmd`)
-
-1. **`sync-manifest` (Grade A — State Exchange):** Sent when a node detects local edits or requests synchronization. Payload contains the sender's sorted index lines (`path`, `sha256`, `size`, `ver`, `deleted`). The receiver compares each incoming entry's `ver` vector against its local index:
-   - **Remote strictly newer:** Receiver adds `path` to a pull list.
-   - **Local strictly newer:** Receiver queues `path` into an outbound `sync-delta` batch.
-   - **Concurrent modification** (incomparable version vectors): Receiver flags a conflict! If a newer version arrives, the loser is preserved atomically using Syncthing-compatible naming:
-
-     ```text
-     <stem>.sync-conflict-<YYYYMMDD>-<HHMMSS>-<node>.<ext>
-     ```
-
-2. **`sync-pull` (Grade A — Request Specific Files):** Sent in response to `sync-manifest` when the receiver needs missing or updated files. Payload is a newline-delimited list of relative `path` entries.
-3. **`sync-delta` (Grade G — Packed File Batch):** Carries one or more updated files and deletion tombstones in a single `rnews`-inspired binary/text stream so dozens of small Markdown notes transfer in one Reticulum Resource:
-
-   ```text
-   #! rncp-file 1420 path=gear/anchor-watch.md sha256=9a1f... mtime=1795679000 ver=tdeck:12,lilleoe:8
-   <1420 raw bytes of gear/anchor-watch.md>
-   #! rncp-del path=old-draft.md mtime=1795679500 ver=tdeck:14,lilleoe:8
-   ```
-
-   Because every `#! rncp-file <byte-length>` header declares exact payload byte length, the receiver parses and extracts files in a single streaming pass with zero escaping or Base64 overhead, verifying each file's `sha256` before atomic `rename()` into `<root>/<path>`.
+Specified normatively in [`profiles/file-sync.md`](profiles/file-sync.md): bidirectional synchronization of named directory shares over flat sorted manifests, per-node version vectors, and atomic file replacement, using the `sync-manifest` / `sync-pull` / `sync-delta` verb loop.
 
 ## 7. Control & Status Interface (`/sys/rrcp`)
 
@@ -234,56 +190,44 @@ job=019a4f15 grade=A cmd=sync-manifest share=notes bytes=510 state=queued
 
 ## 8. Security & Embedded Resource Bounds
 
-- **Path Traversal Guard:** `sync-delta` handlers MUST reject any path starting with `/`, containing `..` path segments, or resolving outside the share's configured root after symlink resolution.
-- **Dacar Scope Enforcement:** A Dacar capability token for folder sync MUST specify both the share name and permitted direction (e.g. `scope=rrcp:sync:notes:rw` vs. `scope=rrcp:sync:books:ro`). Read-only shares MUST reject incoming `sync-delta` writes.
-- **Policy-Traffic Scoping (§9):** A Dacar capability token for `cmd=lxm` jobs MUST grant `execute` on `rrcp:cmd:lxm` (the same convention as every remote-execution command) and is always independent of the signature inside the seal (§9.2): authorizing spool injection never authorizes a grant, and holding a grant never bypasses spool authorization. A courier that only carries jobs between nodes needs no grant at all.
-- **ESP32-S3 Memory Footprint:** Streaming `#! rncp-file <bytes>` extraction requires only a 512-byte line buffer and a 1,024-byte copy buffer, enabling multi-megabyte folder syncs on microcontrollers with less than 64 KiB free heap.
+- **Dacar Scope Enforcement:** Every job's Dacar capability token MUST authorize the sender for the job's `cmd` and `args` — evaluated by the §5 dispatcher against the receiver's policy before any handler runs. Remote-execution commands use the `rrcp:cmd:<name>` convention with the `execute` relation; workload profiles define their own scope conventions in their registration block (§10).
+- **Ingest Bounds:** Receivers MUST refuse envelopes exceeding an implementation-defined ingest bound (16 MiB in the reference implementations) before parsing, so no peer can force a full read into constrained memory.
+- **Payload Opacity:** The dispatcher verifies hashes and caps but never interprets payload semantics. Structural validation (path containment, schema checks) is the handler's job, defined per profile (§10).
 
-## 9. Phase 2 Workload: Grant & Policy Sync (`cmd=lxm`)
+## 9. Workload Profile: Grant & Policy Sync (`cmd=lxm`)
 
-RRCP carries Dacar capability operations — grants, revocations, and trust anchors — as sealed LXMF Paper Messages riding the spool, giving a node's Dacar store the same delay-tolerant convergence the Folder Sync workload gives user files. Policy follows the user across bearers the policy plane's own transports cannot reach: RFed broadcast and direct LXMF require RNS reachability, while a sealed paper job rides any §4 convergence layer, including sneakernet mounts and air-gapped optical transfer.
+Specified normatively in [`profiles/grant-sync.md`](profiles/grant-sync.md): Dacar capability operations — grants, revocations, trust anchors — carried as sealed LXMF Paper Messages riding the spool, unsealed and dispatched by title into the receiver's policy store.
 
-The payload carried is always the Dacar §5.3 Delta — self-addressed (issuer hash), self-timed (HLC), and self-signed — never the store artifact. The store (host-versioned JSON or equivalent) is a node-local concern and MUST NOT cross the spool: syncing snapshots would turn LWW merges into file-level `.sync-conflict-*` accidents, while operations merge idempotently by HLC (LWW) and are safe to replay, reorder, and re-deliver.
+## 10. Workload Profile Model & Registry
 
-### 9.1 The `lxm` Handler
+The core specification is closed: new tool semantics NEVER add verbs, payload formats, or grade policies to §2–§8. Instead, a workload becomes a **profile** — a normative companion document registered here — that reuses the unchanging spool, envelope, transport, and dispatcher machinery. A receiver allowlists only the profiles it implements; an unsupported `cmd` is rejected with a terminal reason (§5 step 4), so a minimal MCU node carries the core plus its chosen profiles and nothing else.
 
-`cmd=lxm` is a generic sealed-payload delivery handler. The envelope payload is a sealed LXMF Paper Message (upstream format, `proto=lxmf-paper role=seal`) addressed to the receiving node's `lxmf.delivery` destination hash. The handler:
+### 10.1 What a Profile Document Must Define
 
-1. **Unseal:** Decrypt via the local factotum (`proto=lxmf-paper role=unseal`). Unsealing failure is a rejected job (`rejected=<id>:unseal-failed` in the CCS/report vocabulary, §4.2, §3.1), never a silent drop.
-2. **Title dispatch:** Dispatch the plaintext LXMF payload by title:
-   - `dacar/sync/delta` — a single Dacar §5.3 Delta; feed through Dacar verify-on-ingest and merge into the local store's LWW-Element-Set.
-   - `dacar/sync/batch` — a MessagePack array of Delta payloads; every element MUST be verified and applied individually, invalid ones dropped alone, never all-or-nothing (Dacar SPEC §11.2.4).
-   - Any other title — local policy decides; receivers MAY reject with `rejected=<id>:title-denied`.
+Every profile document MUST contain a registration block with exactly these fields, and nothing outside it may alter core behavior:
 
-   Every unsealed `cmd=lxm` job also surfaces its contents on the §5 receipt (`title`, `source`, plaintext content), independent of whether the receiver's dispatcher runs an integrated Dacar policy: hosts whose policy store lives above the dispatcher (e.g. a graph-owned Dacar store) apply the same verified operations there, and hosts with an integrated dispatcher merge them into the dispatcher's own policy. Both consumers process identical LWW-Element-Set operations, so applying twice is idempotent and the stores converge.
-3. **Commit:** The normal §5 commit path applies (`seen/`, report, xferlog). The store persists after every accepted grant, before the envelope is deleted.
+| Field | Meaning |
+|-------|----------|
+| Commands | The `cmd` token(s) the profile registers (§3.1). Each must be a lowercase hyphenated token unique across the registry. |
+| Payload format | Profile-owned. RRCP treats profile payloads as opaque bytes; the profile owns all structure, encoding, and validation. |
+| Grade mapping | How the profile's traffic maps onto the existing §2.2 grade ladder. Profiles MUST NOT introduce new grades. |
+| Dacar scopes | The Dacar object namespace and relations the profile's `cap` tokens use (§8). Remote-execution commands use `rrcp:cmd:<name>` with `execute`. |
+| Rejection vocabulary | Terminal rejection reasons the profile's handlers may emit, added to the xferlog/CCS vocabulary. |
 
-### 9.2 Trust Boundaries
+### 10.2 Payload Opacity & Reply Routing
 
-Two independent questions MUST NOT be conflated:
+RRCP never parses profile payloads; the spool carries opaque payloads and enforces caps, and the dispatcher's contract with a handler is limited to §5 step 5's receipt fields — the grant-sync profile's no-policy-plane-routing rule (§9.5) generalized to every profile. A profile that needs query/response semantics defines its own payload shapes and uses the one generic reply convention RRCP provides:
 
-- The envelope's `cap` token (§3.1) answers *"may this sender inject a paper job into my spool"* — verified by the §5 dispatcher against the sender's Dacar authority for the `rrcp:cmd:lxm` object with the `execute` relation (the remote-execution command convention).
-- The signature inside the seal (and the Delta's own signature beneath it) answers *"is this grant real"* — resolved by Dacar verify-on-ingest against the store's trust anchors. The Delta's issuer signature is the sole authority on the grant; transport-layer identities (link attestation, paper-message sender) never re-sign or substitute for it.
+- **Reply routing:** A handler answering a request enqueues a response envelope addressed to the request's `src` (the same rule the file-sync profile's replies already follow, §6), carrying `in-reply-to=<request job id>` as an `args` key. Replies ride the ordinary §2–§4 paths — no new machinery, and the request/response correlation is profile-visible but transport-invisible.
 
-The plaintext payload shape is identical to what arrives via RFed or direct LXMF (Dacar SPEC §11): one Delta format, three transports. A sealed batch is pure packing (Dacar §11.2.4) and adds no trust or ordering.
+### 10.3 Registry
 
-### 9.3 Grade & TTL Policy
+| Status | Profile | Document |
+|--------|---------|----------|
+| Shipped | Bidirectional Folder Sync (`sync-*`) | [`profiles/file-sync.md`](profiles/file-sync.md) |
+| Shipped | Grant & Policy Sync (`cmd=lxm`) | [`profiles/grant-sync.md`](profiles/grant-sync.md) |
+| Proposed | Mail retrieval & delivery | — (awaiting profile document) |
+| Proposed | Signal K history queries | — (awaiting profile document) |
+| Proposed | OPDS book query & retrieval | — (awaiting profile document) |
 
-| Traffic | Grade | Envelope `ttl` |
-|---------|-------|----------------|
-| Revocations | `0` (flash) | ≥ Dacar intake horizon `H` |
-| Bootstrap (trust anchors, namespace salt) | `A` (priority) | ≥ `H` |
-| Grants and ordinary policy deltas | `G` (normal) | ≥ `H` |
-
-Envelope TTL and Dacar's HLC intake horizon are different clocks but MUST be sized compatibly: an expired envelope is deleted (§3.1), so a policy job's `ttl` MUST be at least as long as the slowest receiver's configured intake horizon `H` — Dacar SPEC §11.3 recommends 365 days for air-gapped and sneakernet-class transports. A revocation whose envelope expires before it merges is a partition penalty, not a security event.
-
-Sealed packets are single-use (ephemeral X25519 key agreement), so a replayed job fails unsealing or deduplicates on `seen/` (§5); either way it costs the receiver nothing beyond Dacar's verify-on-ingest ordering (§9 of the Dacar SPEC). The `xferlog` records the bearer per job, so every grant's custody trail — which stick, which courier, which link — stays auditable.
-
-### 9.4 Fail-Closed Bootstrap
-
-A receiver with no policy state fails closed: every `cap` verification (§5 step 3) and every Delta ingest is rejected until the store holds at least one trust anchor. The initial anchor set — and the spool's namespace salt where the deployment uses one — is therefore a local provisioning act: written to the spool's `state/` by a provisioning tool, or carried on the sneakernet mount itself (§4.3), never received as unsealed network traffic. Once anchors exist, subsequent grant state converges via sealed `cmd=lxm` jobs like any other policy traffic.
-
-### 9.5 Deliberate Non-Goals
-
-- **No RRCP-mediated enforcement.** Store-and-forward gives eventual consistency only; a revocation in transit is a partition penalty. Enforcement-critical and destructive operations still require Dacar's synchronous Challenge over an RNS Link (Dacar SPEC §8) and MUST NOT ride RRCP.
-- **No policy-plane routing.** The spool carries sealed payloads opaquely; RRCP never parses titles beyond the `cmd=lxm` boundary, and the Dacar topic/namespace isolation (Dacar SPEC §11.1) remains the operator's concern.
+Proposed entries name an intent only; their semantics, payloads, and scopes are undefined until their own profile documents land. Proposing an entry in this table is not a specification act.

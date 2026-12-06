@@ -13,9 +13,9 @@ An RRCP sync node is one `rrcpd` process owning:
 - an **RNS identity** (`--identity`) — the node's Reticulum identity
 - the share **owner key** (`--owner-key`) and **namespace salt** (`--salt`) — the Dacar provisioning shared by every node participating in the share
 
-Nodes talk the §6.2 verb loop: each side periodically sends a **sync-manifest** (its sorted file index with version vectors); the receiver compares vectors, pulls what it misses (`sync-pull`), pushes what the sender lacks (`sync-delta`), and answers every manifest with its own manifest (flagged `no_ack=1`) so one-sided edits are discovered in both directions. Replies are addressed to the sender of the triggering job, so a node with no `--peer` configured still syncs as long as someone connects to it.
+Nodes talk the sync verb loop (§6.2, `profiles/file-sync.md`): each side periodically sends a **sync-manifest** (its sorted file index with version vectors); the receiver compares vectors, pulls what it misses (`sync-pull`), pushes what the sender lacks (`sync-delta`), and answers every manifest with its own manifest (flagged `no_ack=1`) so one-sided edits are discovered in both directions. Replies are addressed to the sender of the triggering job, so a node with no `--peer` configured still syncs as long as someone connects to it.
 
-In this reference provisioning every participating node holds the share owner key and mints its own capability tokens; receivers verify the tokens offline against the owner's pinned public key. Finer-grained key distribution — per-peer grants issued by a single owner and propagated to nodes over the mesh — is what [grant-sync.md](grant-sync.md) covers (RRCP §9): the spool carries the owner's signed Dacar deltas as sealed `cmd=lxm` paper jobs, and every port's dispatcher verifies and merges them into its local policy state.
+In this reference provisioning every participating node holds the share owner key and mints its own capability tokens; receivers verify the tokens offline against the owner's pinned public key. Finer-grained key distribution — per-peer grants issued by a single owner and propagated to nodes over the mesh — is what [grant-sync.md](grant-sync.md) covers (`profiles/grant-sync.md`): the spool carries the owner's signed Dacar deltas as sealed `cmd=lxm` paper jobs, and every port's dispatcher verifies and merges them into its local policy state.
 
 ## Prerequisites
 
@@ -181,7 +181,7 @@ rrcpd --spool spool-c --share notes --share-root ~/notes-c \
       --peer 096f0e32eff4d7d050690ce5a29eec70
 ```
 
-`--cap` labels each token with the relation it grants (`read`, `write`, or `execute` for remote-execution commands like `rss-fetch`); at startup the daemon verifies every share-relation token against the pinned owner key and checks it actually grants this node on the share, so a mistyped or stale token fails fast instead of producing jobs every receiver rejects. Grant/revocation propagation through the mesh is covered by [grant-sync.md](grant-sync.md) (RRCP §9): the owner publishes signed Dacar deltas as sealed `cmd=lxm` paper jobs, and every port's dispatcher unseals, verifies, and merges them into its replicated policy state — revocations take effect through LWW without re-provisioning.
+`--cap` labels each token with the relation it grants (`read`, `write`, or `execute` for remote-execution commands like `rss-fetch`); at startup the daemon verifies every share-relation token against the pinned owner key and checks it actually grants this node on the share, so a mistyped or stale token fails fast instead of producing jobs every receiver rejects. Grant/revocation propagation through the mesh is covered by [grant-sync.md](grant-sync.md) (`profiles/grant-sync.md`): the owner publishes signed Dacar deltas as sealed `cmd=lxm` paper jobs, and every port's dispatcher unseals, verifies, and merges them into its replicated policy state — revocations take effect through LWW without re-provisioning.
 
 ## Multiple shares
 

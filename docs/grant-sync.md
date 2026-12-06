@@ -1,18 +1,18 @@
-# Grant sync over RRCP (Dacar §11.4 / RRCP §9)
+# Grant sync over RRCP (Dacar §11.4 / `profiles/grant-sync.md`)
 
 This guide walks through synchronizing Dacar capability state — grants, revocations, and trust anchors — between two nodes using the RRCP spool. It is the policy-plane companion to [file-sync.md](file-sync.md): the same spool carries both, the same bearers, the same grade discipline. Where file sync moves user files, grant sync moves `cmd=lxm` jobs whose payloads are sealed LXMF Paper Messages carrying signed Dacar deltas (RRCP SPEC §9, Dacar SPEC §11.4).
 
-For the protocol semantics read `SPEC.md` §9; the transport cap trust boundary is §9.2.
+For the protocol semantics read `profiles/grant-sync.md`; the transport cap trust boundary is its §9.2.
 
 ## How it fits together
 
 A grant-sync node is one `dacar` store (the §13 Dacar node store: signing identity, namespace salt, CRDT state, durable outbox/sent box) plus an RRCP spool:
 
-- **publish** (`dacar spool publish`) packs the store's pending deltas as sealed paper messages — the §11.3 artifacts, unchanged — and enqueues one `cmd=lxm` envelope per message into the spool's `tx/`. Grade routing follows RRCP §9.3: any REVOKE in the batch rides grade `0` (flash — every bearer, including LoRa satellite), pure grants ride `G`. The envelope `ttl` defaults to the Dacar intake horizon floor (180 days; raise both together for sneakernet-class deployments, Dacar §11.3).
+- **publish** (`dacar spool publish`) packs the store's pending deltas as sealed paper messages — the §11.3 artifacts, unchanged — and enqueues one `cmd=lxm` envelope per message into the spool's `tx/`. Grade routing follows the profile's grade/TTL policy (`profiles/grant-sync.md` §9.3): any REVOKE in the batch rides grade `0` (flash — every bearer, including LoRa satellite), pure grants ride `G`. The envelope `ttl` defaults to the Dacar intake horizon floor (180 days; raise both together for sneakernet-class deployments, Dacar §11.3).
 - **transport** is whatever `rrcpd` / `rrcp-sneakernet` provides: RNS links, BLE, or a courier stick. The dacar CLI never talks to the network.
 - **ingest** (`dacar spool ingest`) scans the spool's `rx/` for `cmd=lxm` jobs, unseals each payload with the node's own RNS identity (its `lxmf.delivery` private half), and feeds every delta through the §11.2.4 verify-on-ingest seam into the local CRDT — identical to RFed, LXMF, and optical paper.
 
-Trust boundaries (§9.2): the envelope's `cap` token answers *"may this sender inject a paper job into my spool"* — an `execute` GRANT on `rrcp:cmd:lxm`; the signature *inside* the seal answers *"is this grant real"* — verified by the store's own anchors. The two never conflate: `dacar spool publish` mints the transport cap from the store's own identity over the store's own salt, so when the spool receiver anchors on the same identity (the natural deployment — one identity is both the Dacar store admin and the RRCP spool owner) no out-of-band provisioning is needed. A courier that only carries jobs needs no grant at all.
+Trust boundaries (`profiles/grant-sync.md` §9.2): the envelope's `cap` token answers *"may this sender inject a paper job into my spool"* — an `execute` GRANT on `rrcp:cmd:lxm`; the signature *inside* the seal answers *"is this grant real"* — verified by the store's own anchors. The two never conflate: `dacar spool publish` mints the transport cap from the store's own identity over the store's own salt, so when the spool receiver anchors on the same identity (the natural deployment — one identity is both the Dacar store admin and the RRCP spool owner) no out-of-band provisioning is needed. A courier that only carries jobs needs no grant at all.
 
 ## Prerequisites
 
@@ -80,7 +80,7 @@ dacar --store ./store-b spool ingest ./spool
 | Flag | When |
 |------|------|
 | `--cap TOKEN` | The provisioned model: the receiver anchors on a *different* identity, and the operator passes a pre-minted `rrcp:cmd:lxm`/`execute` grant (e.g. from `dacar grant <peer> execute rrcp:cmd:lxm --no-apply -o`). |
-| `--ttl SECONDS` | Raise the envelope lifetime for slow couriers. The floor is the §9 intake horizon (RRCP §9.3): an envelope expiring before its deltas become ingestible is a partition penalty, so revocations in particular must outlive the slowest receiver's horizon. |
+| `--ttl SECONDS` | Raise the envelope lifetime for slow couriers. The floor is the intake horizon (`profiles/grant-sync.md` §9.3): an envelope expiring before its deltas become ingestible is a partition penalty, so revocations in particular must outlive the slowest receiver's horizon. |
 | `--all` / `--sent` | Bootstrap and replay: the whole issuance (outbox + sent box) re-publishes idempotently — the CRDT merges, duplicates cost nothing. |
 
 A revocation whose envelope expires before it merges is a partition penalty, not a security event — enforcement-critical checks stay on Dacar's synchronous §8 Challenge, never on the spool.
