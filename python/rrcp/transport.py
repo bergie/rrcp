@@ -79,6 +79,19 @@ class Transport:
         for attr in ("STAMPS_ENFORCED", "LR_STAMPS_ENFORCED"):
             if hasattr(RNS.Transport, attr):
                 setattr(RNS.Transport, attr, bool(stamps))
+        # RNS >= 1.6.2 enables its multiprocessing stamp worker manager on
+        # Python >= 3.14 (RNS/Stamps.py USE_WORKER_MANAGER). The manager
+        # forks while RNS's RPC threads are live in this process and the
+        # worker children deadlock (0% CPU, announce stamps never
+        # complete, destination never announces — observed on a 2-core
+        # Python 3.14 VPS; the direct-fork job_linux path works). Disable
+        # the manager: daemon announce stamps are infrequent, so the
+        # per-job fork cost is immaterial.
+        try:
+            from RNS import Stamps as RNS_Stamps
+            RNS_Stamps.USE_WORKER_MANAGER = False
+        except ImportError:
+            pass
         self.identity = identity
         self.spool = spool
         self.dispatcher = dispatcher

@@ -19,6 +19,10 @@
 
 - Documentation accuracy pass: the root README's implementations table now lists the C++ port as shipped (microReticulum-class MCU nodes and native platforms, CMake + PlatformIO, Dacar C++ library) instead of "planned", and its scope/development sections speak of all three implementations with both Python↔JavaScript and Python↔C++ interop tests; `docs/file-sync.md` no longer calls per-peer grant distribution and mesh grant/revocation propagation "future work" (grant sync via `cmd=lxm` shipped — the guide now links `grant-sync.md`), no longer claims there is no JS daemon (`rrcpd`/`rrcp-gateway` ship as `javascript/bin/*.js`), and `docs/sneakernet.md` correctly scopes the missing CCS emission to the sneakernet bearer (the §4.1 transports emit CCS/disposition reports in all three ports).
 
+### Fixed
+
+- `rrcpd` disables RNS ≥ 1.6.2's multiprocessing stamp worker manager (`RNS.Stamps.USE_WORKER_MANAGER = False`, tolerated on older RNS): on Python ≥ 3.14 the manager forks while RNS's RPC threads are live and the worker children deadlock — 0% CPU, announce stamps never complete, the destination never announces (observed on a 2-core Python 3.14 VPS; the direct-fork `job_linux` path works). Daemon announce stamps are infrequent, so the per-job fork cost is immaterial.
+
 ## [0.3.0] - 2026-12-05
 
 ### Changed
