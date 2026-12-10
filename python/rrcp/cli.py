@@ -478,6 +478,7 @@ def run_daemon(args):
                         )
                 next_scan = now + args.interval
             if transport.links:
+                transport.prune_dead_links()
                 for link in list(transport.links):
                     transport.drain(link)
             # custody jobs unacknowledged past the retry timeout ride the

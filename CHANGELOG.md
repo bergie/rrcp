@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- `rrcpd` prunes links that left the RNS `ACTIVE` state each drain cycle (`Transport.prune_dead_links`, unit-tested): after a shared-instance restart (the RNS owner program restarting) an established link is invalid but the closed callback may never fire, so the daemon kept draining a corpse — every send failed with "Invalid link state" while the reconnect check (`not transport.links`) never saw an empty list, leaving tx/ growing unbounded and no fresh link ever dialed (observed live). Links only enter the transport's list once established, so pruning non-ACTIVE entries can never kill a mid-handshake dial.
 - `rrcpd` disables RNS ≥ 1.6.2's multiprocessing stamp worker manager (`RNS.Stamps.USE_WORKER_MANAGER = False`, tolerated on older RNS): on Python ≥ 3.14 the manager forks while RNS's RPC threads are live and the worker children deadlock — 0% CPU, announce stamps never complete, the destination never announces (observed on a 2-core Python 3.14 VPS; the direct-fork `job_linux` path works). Daemon announce stamps are infrequent, so the per-job fork cost is immaterial.
 
 ## [0.3.0] - 2026-12-05

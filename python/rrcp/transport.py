@@ -314,6 +314,21 @@ class Transport:
             self.events.append(("sent", envelope.id))
         return sent
 
+    def prune_dead_links(self):
+        """Drop links that left the ACTIVE state so the daemon re-dials.
+
+        After a shared-instance restart (the RNS owner program restarting)
+        established links are invalid but the closed callback may never
+        fire; draining such a corpse fails every send with "Invalid link
+        state" while ``not transport.links`` never sees an empty list, so
+        no fresh link is ever dialed and tx/ grows unbounded (observed
+        live). Links only enter ``self.links`` once established, so every
+        entry here started ACTIVE — pruning non-ACTIVE ones can never kill
+        a mid-handshake dial.
+        """
+        self.links = [link for link in self.links if link.status == RNS.Link.ACTIVE]
+        return self.links
+
     def retry_custody(self, timeout=None):
         """Requeue ``custody/`` jobs unacknowledged past the retry timeout (§4.2)."""
         return self.spool.retry_stale_custody(self._time(), timeout or self.custody_retry)
