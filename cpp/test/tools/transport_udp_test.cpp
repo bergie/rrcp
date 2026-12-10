@@ -18,6 +18,7 @@
 #include "Rrcp.h"
 
 #include "UdpPointInterface.h"
+#include "TestStampPolicy.h"
 
 #include <microReticulum/Reticulum.h>
 #include <microReticulum/Utilities/OS.h>
@@ -140,6 +141,11 @@ int main() {
 		RNS::Reticulum reticulum = RNS::Reticulum();
 		reticulum.transport_enabled(true);
 		reticulum.start();
+
+		// Test-cheap announce stamp economics (see TestStampPolicy.h) — the
+		// default value-25 announce stamp would take ~60 s of CPU before the
+		// announce even leaves this process.
+		RrcpTest::applyStampPolicy();
 
 		Rrcp::PosixFs fs;
 		RNS::Identity identity(true);

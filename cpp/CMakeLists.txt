@@ -24,6 +24,17 @@ option(RRCP_BUILD_TESTS "Build Unity test suites under test/" ON)
 set(RRCP_DACAR_SOURCE_DIR "" CACHE PATH "Local Dacar C++ checkout (default: sibling ../dacar/cpp)")
 set(RRCP_MICRORETICULUM_SOURCE_DIR "" CACHE PATH "Local microReticulum checkout (default: sibling ../microReticulum)")
 
+# microReticulum revision: track the bergie/microreticulum
+# integration/volvelle branch instead of dacar's frozen pin. The branch
+# head adds RNS::Transport::set_stamp_values (the RNS 1.6.2 announce
+# stamp policy API the loopback tests need to lower the ~60 s default
+# announce proof-of-work to a test-cheap value) plus stamp-mining fixes;
+# skipped when a local microReticulum checkout is supplied, which wins
+# either way.
+if(NOT RRCP_MICRORETICULUM_SOURCE_DIR)
+	set(DACAR_MICRORETICULUM_GIT_TAG "integration/volvelle" CACHE STRING "microReticulum revision to build against" FORCE)
+endif()
+
 # -----------------------------------------------------------------------------
 # Toolchain compatibility
 # -----------------------------------------------------------------------------

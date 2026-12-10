@@ -27,6 +27,7 @@
 #include "Rrcp.h"
 
 #include "UdpPointInterface.h"
+#include "TestStampPolicy.h"
 
 #include <microReticulum/Reticulum.h>
 #include <microReticulum/Utilities/OS.h>
@@ -115,6 +116,10 @@ int main(int argc, char** argv) {
 	RNS::Reticulum reticulum = RNS::Reticulum();
 	reticulum.transport_enabled(true);
 	reticulum.start();
+
+	// Test-cheap announce stamp economics (see TestStampPolicy.h) — must
+	// match the client's, or its stamped announce is dropped there.
+	RrcpTest::applyStampPolicy();
 
 	Rrcp::PosixFs fs;
 	Rrcp::Spool spool(&fs, spoolRoot);
