@@ -82,7 +82,7 @@ class ParseShareConfigTests(unittest.TestCase):
 
     def test_parse_two_shares_with_per_share_options(self):
         path = write_config(self.base)
-        shares = parse_share_config(path)
+        shares, global_caps = parse_share_config(path)
         self.assertEqual(list(shares), ["notes", "books"])
         self.assertEqual(shares["notes"]["root"], f"{self.base}/notes")
         self.assertEqual(shares["notes"]["peer"], PEER)
@@ -128,6 +128,56 @@ class ParseShareConfigTests(unittest.TestCase):
         path = os.path.join(self.base, "empty.conf")
         with open(path, "w") as handle:
             handle.write("")
+        with self.assertRaises(ValueError):
+            parse_share_config(path)
+
+    def test_caps_section_parses_and_applies(self):
+        path = os.path.join(self.base, "caps.conf")
+        with open(path, "w") as handle:
+            handle.write(
+                "[caps]\nread = READA\nwrite = WRITEA\n\n"
+                "[share:notes]\nroot = /notes\n\n"
+                "[share:archive]\nroot = /archive\ncaps = read=READB\n"
+            )
+        shares, global_caps = parse_share_config(path)
+        self.assertEqual(global_caps, {"read": "READA", "write": "WRITEA"})
+        # per-share caps override only the relations they name
+        self.assertEqual(shares["notes"]["caps"], {})
+        self.assertEqual(shares["archive"]["caps"], {"read": "READB"})
+
+    def test_empty_caps_section_value_rejected(self):
+        path = os.path.join(self.base, "bad.conf")
+        with open(path, "w") as handle:
+            handle.write("[caps]\nread = \n\n[share:notes]\nroot = /a\n")
+        with self.assertRaises(ValueError):
+            parse_share_config(path)
+
+    def test_malformed_per_share_caps_rejected(self):
+        path = os.path.join(self.base, "bad.conf")
+        with open(path, "w") as handle:
+            handle.write("[share:notes]\nroot = /a\ncaps = readNOTOKEN\n")
+        with self.assertRaises(ValueError):
+            parse_share_config(path)
+
+    def test_repeated_per_share_relation_rejected(self):
+        path = os.path.join(self.base, "bad.conf")
+        with open(path, "w") as handle:
+            handle.write("[share:notes]\nroot = /a\ncaps = read=A read=B\n")
+        with self.assertRaises(ValueError):
+            parse_share_config(path)
+
+    def test_unknown_global_caps_relation_rejected(self):
+        # a typo'd relation must fail the parse, not silently grant nothing
+        path = os.path.join(self.base, "bad.conf")
+        with open(path, "w") as handle:
+            handle.write("[caps]\nreaad = TOKEN\n\n[share:notes]\nroot = /a\n")
+        with self.assertRaises(ValueError):
+            parse_share_config(path)
+
+    def test_unknown_per_share_caps_relation_rejected(self):
+        path = os.path.join(self.base, "bad.conf")
+        with open(path, "w") as handle:
+            handle.write("[share:notes]\nroot = /a\ncaps = reaad=TOKEN\n")
         with self.assertRaises(ValueError):
             parse_share_config(path)
 
@@ -210,6 +260,50 @@ class BuildMountsTests(unittest.TestCase):
         self.assertEqual(decode_cap(cap).tuple.issuer, self.owner_identity.hash)
         with self.assertRaises(KeyError):
             mounts["books"].authority.mint(RELATION_READ, peer)
+
+    def test_config_caps_merge_with_cli_precedence(self):
+        path = os.path.join(self.base, "caps.conf")
+        owner_authority = ShareAuthority("notes", self.owner_identity, salt=SALT)
+        books_authority = ShareAuthority("books", self.owner_identity, salt=SALT)
+        peer = _identity(2)
+        notes_root = os.path.join(self.base, "notes")
+        books_root = os.path.join(self.base, "books")
+        os.makedirs(notes_root, exist_ok=True)
+        os.makedirs(books_root, exist_ok=True)
+        with open(path, "w") as handle:
+            handle.write(
+                "[caps]\n"
+                f"read = {owner_authority.mint_grant('rrcp:sync:*', RELATION_READ, peer)}\n\n"
+                "[share:notes]\nroot = " + notes_root + "\n\n"
+                "[share:books]\nroot = " + books_root + "\n"
+                f"caps = write={books_authority.mint(RELATION_WRITE, peer)}\n"
+            )
+        owner_public_key_hex = self.owner_identity.get_public_key().hex()
+        args = owner_args(
+            self.owner_path,
+            config=path,
+            owner_key=None,
+            owner_public_key=owner_public_key_hex,
+        )
+        spool = Spool(os.path.join(self.base, "spool"))
+        mounts, _, _ = build_mounts(args, spool, peer)
+        # notes: only the global read cap — write minting fails
+        mounts["notes"].authority.mint(RELATION_READ, peer)
+        with self.assertRaises(KeyError):
+            mounts["notes"].authority.mint(RELATION_WRITE, peer)
+        # books: global read + the per-share write cap both apply
+        mounts["books"].authority.mint(RELATION_READ, peer)
+        mounts["books"].authority.mint(RELATION_WRITE, peer)
+        # a CLI token overrides the config for its relation
+        args2 = owner_args(
+            self.owner_path,
+            config=path,
+            owner_key=None,
+            owner_public_key=owner_public_key_hex,
+            cap=[f"notes/write={owner_authority.mint(RELATION_WRITE, peer)}"],
+        )
+        mounts2, _, _ = build_mounts(args2, spool, peer)
+        mounts2["notes"].authority.mint(RELATION_WRITE, peer)
 
 
 class TwoShareConvergenceTests(unittest.TestCase):

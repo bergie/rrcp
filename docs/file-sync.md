@@ -185,7 +185,7 @@ rrcpd --spool spool-c --share notes --share-root ~/notes-c \
 
 ## Multiple shares
 
-One daemon can sync several folder hierarchies over a single identity, destination, and spool — no per-share processes or identities. Declare the share set in a config file with `[share:NAME]` sections; `root` is required, and `peer`, `max_file_bytes`, and `ignore` are per-share options (the global `--peer` is the default):
+One daemon can sync several folder hierarchies over a single identity, destination, and spool — no per-share processes or identities. Declare the share set in a config file with `[share:NAME]` sections; `root` is required, and `peer`, `max_file_bytes`, `ignore`, and `caps` are per-share options (the global `--peer` is the default):
 
 ```ini
 [share:notes]
@@ -206,6 +206,32 @@ rrcpd --spool spool-a --config rrcpd.conf \
 ```
 
 Every job names its share, and the §5 Dacar authorization evaluates against the claimed `rrcp:sync:<share>` — each share keeps its own caps, version vectors (`state/sync-<share>.ndb`), and (optionally) its own peer. A job naming a share the node does not mount is rejected outright, so a peer granted on one share cannot push into another mounted share. Peers holding provisioned grants label their tokens per share (`--cap notes/write=<token> --cap books/write=<token>`); unlabeled tokens are only accepted when a single share is mounted. The `--share`/`--share-root` flags remain the one-share shorthand and cannot be combined with `--config`.
+
+### Provisioned grants in the config file
+
+When a node holds only provisioned grants, the tokens can live in the config file instead of being passed as `--cap` flags. A global `[caps]` section provides default tokens for every mounted share; a per-share `caps` option (space-separated `relation=TOKEN` entries) overrides the global defaults for the relations it names — relations not named keep the global token. CLI `--cap` tokens, when given, override the config for their relation:
+
+```ini
+[caps]
+read  = <wildcard-grant-token>
+write = <wildcard-grant-token>
+
+[share:notes]
+root = ~/notes
+
+[share:archive]
+root = ~/archive
+caps = read=<read-only-token>
+```
+
+```sh
+rrcpd --spool spool --config rrcpd.conf \
+      --node tdeck --identity node.identity \
+      --owner-public-key <owner-64-byte-public-key-hex> \
+      --salt <salt-hex> --peer <peer-destination-hash>
+```
+
+Tokens are Dacar grant payloads (base64url or hex), verified against the pinned owner key at startup exactly as with `--cap` — a mistyped or stale token fails fast instead of producing jobs every receiver rejects.
 
 ## JavaScript implementation
 

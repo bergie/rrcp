@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import { main as provisionMain } from "../src/cli/rrcp-provision.js";
 import { main as enqueueMain } from "../src/cli/rrcp.js";
-import { main as daemonMain } from "../src/cli/rrcpd.js";
+import { main as daemonMain, buildMounts } from "../src/cli/rrcpd.js";
 import { main as gatewayMain } from "../src/cli/rrcp-gateway.js";
 import { parseShareConfigText } from "../src/cli/shares.js";
+import { Identity } from "@reticulum/core";
+import { ShareAuthority } from "../src/auth.js";
+import { Spool } from "../src/spool.js";
+import { bytesToHex, hexToBytes } from "../src/cli/args.js";
 import { parse } from "../src/index.js";
 
 function validArgs(overrides = {}) {
@@ -206,7 +210,7 @@ test("rrcp-gateway: rejects invalid args without booting RNS", async () => {
 });
 
 test("share config parser: multi-share sections", async () => {
-  const shares = parseShareConfigText(
+  const { shares } = parseShareConfigText(
     [
       "[share:notes]",
       "root = ~/notes",
@@ -237,6 +241,111 @@ test("share config parser: rejects missing root and bad sections", () => {
   );
   assert.throws(
     () => parseShareConfigText("root = /x", "x.conf"),
-    /outside a \[share:NAME\] section/,
+    /outside a \[share:NAME\]/,
   );
+});
+
+test("share config parser: caps section parses and applies", () => {
+  const { shares, globalCaps } = parseShareConfigText(
+    [
+      "[caps]",
+      "read = READA",
+      "write = WRITEA",
+      "",
+      "[share:notes]",
+      "root = /notes",
+      "",
+      "[share:archive]",
+      "root = /archive",
+      "caps = read=READB",
+    ].join("\n"),
+    "caps.conf",
+  );
+  assert.deepEqual(globalCaps, { read: "READA", write: "WRITEA" });
+  // per-share caps override only the relations they name
+  assert.deepEqual(shares.notes.caps, {});
+  assert.deepEqual(shares.archive.caps, { read: "READB" });
+});
+
+test("share config parser: rejects malformed caps", () => {
+  // empty global token
+  assert.throws(
+    () => parseShareConfigText("[caps]\nread = \n\n[share:notes]\nroot = /a", "x.conf"),
+    /is empty/,
+  );
+  // unknown relation in the global section (a typo must fail loudly)
+  assert.throws(
+    () => parseShareConfigText("[caps]\nreaad = T\n\n[share:notes]\nroot = /a", "x.conf"),
+    /unknown relation/,
+  );
+  // malformed per-share entry
+  assert.throws(
+    () => parseShareConfigText("[share:notes]\nroot = /a\ncaps = readNOTOKEN", "x.conf"),
+    /relation=TOKEN/,
+  );
+  // unknown per-share relation
+  assert.throws(
+    () => parseShareConfigText("[share:notes]\nroot = /a\ncaps = reaad=T", "x.conf"),
+    /unknown relation/,
+  );
+  // repeated per-share relation
+  assert.throws(
+    () => parseShareConfigText("[share:notes]\nroot = /a\ncaps = read=A read=B", "x.conf"),
+    /repeats relation/,
+  );
+});
+
+test("share config caps merge with CLI precedence", async () => {
+  const base = await mkdtemp(join(tmpdir(), "rrcp-caps-"));
+  try {
+    const SALT = Uint8Array.from({ length: 32 }, (_, i) => i);
+    const owner = await Identity.fromPrivateKey(
+      Uint8Array.from({ length: 64 }, (_, i) => (10 + i) & 0xff),
+    );
+    const node = await Identity.fromPrivateKey(
+      Uint8Array.from({ length: 64 }, (_, i) => (20 + i) & 0xff),
+    );
+    const nodeHash = node.identityHash;
+    const notesAuthority = new ShareAuthority("notes", owner, SALT);
+    const booksAuthority = new ShareAuthority("books", owner, SALT);
+    await mkdir(join(base, "notes"), { recursive: true });
+    await mkdir(join(base, "books"), { recursive: true });
+    const configPath = join(base, "caps.conf");
+    const globalRead = await notesAuthority.mintGrant("rrcp:sync:*", "read", nodeHash);
+    await writeFile(
+      configPath,
+      [
+        "[caps]",
+        `read = ${globalRead}`,
+        "",
+        "[share:notes]",
+        `root = ${join(base, "notes")}`,
+        "",
+        "[share:books]",
+        `root = ${join(base, "books")}`,
+        `caps = write=${await booksAuthority.mint("write", nodeHash)}`,
+      ].join("\n"),
+    );
+    const options = {
+      config: configPath,
+      node: "tdeck",
+      salt: bytesToHex(SALT),
+      "owner-public-key": bytesToHex(await owner.getPublicKey()),
+    };
+    const spool = new Spool(join(base, "spool"));
+    // notes: only the global read cap — write minting fails
+    const mounts = await buildMounts(options, spool, nodeHash, []);
+    assert.equal(await mounts.notes.authority.mint("read"), globalRead);
+    await assert.rejects(() => mounts.notes.authority.mint("write"));
+    // books: global read + the per-share write cap both apply
+    await mounts.books.authority.mint("read");
+    await mounts.books.authority.mint("write");
+    // a CLI token overrides the config for its relation
+    const mounts2 = await buildMounts(options, spool, nodeHash, [
+      `notes/write=${await notesAuthority.mint("write", nodeHash)}`,
+    ]);
+    await mounts2.notes.authority.mint("write");
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
 });

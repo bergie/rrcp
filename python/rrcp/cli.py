@@ -19,6 +19,7 @@ import uuid
 from . import Envelope
 from .auth import (
     ProvisionedCaps,
+    RELATION_EXECUTE,
     RELATION_READ,
     RELATION_WRITE,
     ShareAuthority,
@@ -59,14 +60,21 @@ class ShareMount:
 def parse_share_config(path):
     """Parse a multi-share daemon config: ``[share:NAME]`` INI sections.
 
-    Only share sections are allowed (anything else is a configuration
-    error — this file is exclusively a share list). Options per share:
-    ``root`` (required, ``~`` expanded), ``peer`` (transport destination
-    hash hex, overriding the global ``--peer``), ``max_file_bytes``, and
-    ``ignore`` (space-separated fnmatch patterns, §6.1). Share names are
-    slugs — they are Dacar object labels.
+    ``[share:NAME]`` sections carry: ``root`` (required, ``~`` expanded),
+    ``peer`` (transport destination hash hex, overriding the global
+    ``--peer``), ``max_file_bytes``, ``ignore`` (space-separated fnmatch
+    patterns, §6.1), and ``caps`` (space-separated ``relation=TOKEN``
+    provisions, overriding the global ``[caps]`` defaults for the
+    relations they name; relations not named keep the global token).
 
-    Returns ``{share: options}`` in file order.
+    A ``[caps]`` section carries default provisioned tokens for every
+    share: ``read``, ``write``, and ``execute`` keys (the same relations
+    the ``--cap`` flag labels). This lets an owner pin one wildcard
+    token once instead of repeating it per share.
+
+    Share names are slugs — they are Dacar object labels.
+
+    Returns ``({share: options}, global_caps)`` in file order.
     """
     import configparser
 
@@ -78,10 +86,25 @@ def parse_share_config(path):
             parser.read_file(handle, source=path)
     except (OSError, configparser.Error) as exc:
         raise ValueError(f"unreadable share config {path}: {exc}") from exc
+
+    global_caps = {}
+    if parser.has_section("caps"):
+        for relation, token in parser.items("caps"):
+            if relation not in (RELATION_READ, RELATION_WRITE, RELATION_EXECUTE):
+                raise ValueError(f"[caps] unknown relation {relation!r} in {path}")
+            token = token.strip()
+            if not token:
+                raise ValueError(f"[caps] {relation} is empty in {path}")
+            global_caps[relation] = token
+
     shares = {}
     for section in parser.sections():
+        if section == "caps":
+            continue
         if not section.startswith("share:"):
-            raise ValueError(f"unexpected section [{section}] in {path}: only [share:NAME]")
+            raise ValueError(
+                f"unexpected section [{section}] in {path}: only [share:NAME] and [caps]"
+            )
         name = section[len("share:") :]
         if not name or not _SHARE_NAME_RE.match(name):
             raise ValueError(f"malformed share name {name!r} in {path}: slugs only")
@@ -99,10 +122,32 @@ def parse_share_config(path):
                 raise ValueError(f"share {name!r} peer must be a 32-hex-char hash in {path}")
         if "max_file_bytes" in options and not options["max_file_bytes"].isdigit():
             raise ValueError(f"share {name!r} max_file_bytes must be an integer in {path}")
+        if "caps" in options:
+            caps = {}
+            for entry in options["caps"].split():
+                if "=" not in entry:
+                    raise ValueError(
+                        f"share {name!r} caps entries must be relation=TOKEN in {path}"
+                    )
+                relation, token = entry.split("=", 1)
+                if not relation or not token:
+                    raise ValueError(
+                        f"share {name!r} caps entries must be relation=TOKEN in {path}"
+                    )
+                if relation not in (RELATION_READ, RELATION_WRITE, RELATION_EXECUTE):
+                    raise ValueError(
+                        f"share {name!r} caps has unknown relation {relation!r} in {path}"
+                    )
+                if relation in caps:
+                    raise ValueError(f"share {name!r} repeats relation {relation!r} in {path}")
+                caps[relation] = token
+            options["caps"] = caps
+        else:
+            options["caps"] = {}
         shares[name] = options
     if not shares:
         raise ValueError(f"no [share:NAME] sections in {path}")
-    return shares
+    return shares, global_caps
 
 
 def build_handlers(mounts, spool, identity_hash, policy=None, identity=None, ttl=DEFAULT_TTL, now=None):
@@ -259,14 +304,18 @@ def build_handlers(mounts, spool, identity_hash, policy=None, identity=None, ttl
     }
 
 
-def build_authorities(args, identity_hash, share_names):
+def build_authorities(args, identity_hash, share_names, global_caps=None, share_caps=None):
     """Resolve per-share cap authorities from either ``--owner-key`` (an
     RNS identity file, minting its own grants) or ``--owner-public-key``
     plus provisioned ``--cap`` tokens (a peer that holds only grants).
 
     ``--cap`` provisions are share-labeled (``notes/write=TOKEN``);
     unlabeled provisions (``write=TOKEN``) are only accepted when
-    exactly one share is mounted. Returns ``(authorities, owner_hash,
+    exactly one share is mounted. When a share config is in use,
+    *global_caps* (the ``[caps]`` defaults) and *share_caps* (per-share
+    ``caps`` overrides, ``{share: {relation: token}}``) are merged in
+    beneath the CLI tokens: per-share config overrides global config,
+    CLI tokens override config. Returns ``(authorities, owner_hash,
     owner_public_key)`` where *authorities* maps share name to an object
     satisfying the :class:`~rrcp.auth.ShareAuthority` minting interface.
     """
@@ -290,8 +339,12 @@ def build_authorities(args, identity_hash, share_names):
             " label them share/relation=TOKEN"
         )
     authorities = {}
+    global_caps = global_caps or {}
+    share_caps = share_caps or {}
     for share in share_names:
-        caps = dict(labeled.get(share, {}))
+        caps = dict(global_caps)
+        caps.update(share_caps.get(share, {}))
+        caps.update(labeled.get(share, {}))
         if unlabeled and len(share_names) == 1:
             for relation, token in unlabeled.items():
                 caps.setdefault(relation, token)
@@ -334,12 +387,21 @@ def build_mounts(args, spool, identity_hash):
     the ``{share: ShareMount}`` map the handlers route over.
     """
     if args.config:
-        share_options = parse_share_config(args.config)
+        share_options, config_global_caps = parse_share_config(args.config)
+        config_share_caps = {
+            share: options["caps"] for share, options in share_options.items() if options["caps"]
+        }
     else:
         share_options = {args.share: {"root": args.share_root}}
+        config_global_caps = None
+        config_share_caps = None
     share_names = list(share_options)
     authorities, owner_hash, owner_public_key = build_authorities(
-        args, identity_hash, share_names
+        args,
+        identity_hash,
+        share_names,
+        global_caps=config_global_caps,
+        share_caps=config_share_caps,
     )
     default_peer = bytes.fromhex(args.peer) if args.peer else None
     mounts = {}

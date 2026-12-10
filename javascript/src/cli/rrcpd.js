@@ -306,10 +306,10 @@ async function runDaemon(options, parsed) {
  * @param {Uint8Array} identityHash
  * @param {string[]} capList
  */
-async function buildMounts(options, spool, identityHash, capList) {
-  const shareOptions = options.config
+export async function buildMounts(options, spool, identityHash, capList) {
+  const { shares: shareOptions, globalCaps } = options.config
     ? await parseShareConfig(String(options.config))
-    : { [String(options.share)]: { root: String(options["share-root"]) } };
+    : { shares: { [String(options.share)]: { root: String(options["share-root"]) } }, globalCaps: {} };
   const shareNames = Object.keys(shareOptions);
   const { unlabeled, labeled } = parseCaps(capList);
   const salt = hexToBytes(String(options.salt));
@@ -346,7 +346,13 @@ async function buildMounts(options, spool, identityHash, capList) {
       authority = new ShareAuthority(share, ownerIdentity, salt);
     } else {
       const ownerPublicKey = hexToBytes(String(options["owner-public-key"]));
-      const caps = { ...(labeled[share] ?? {}) };
+      // config caps merge beneath the CLI tokens: per-share config
+      // overrides the global [caps] defaults, CLI --cap overrides config
+      const caps = {
+        ...globalCaps,
+        ...(shareConfig.caps ?? {}),
+        ...(labeled[share] ?? {}),
+      };
       if (Object.keys(unlabeled).length > 0 && shareNames.length === 1) {
         for (const [relation, token] of Object.entries(unlabeled)) {
           caps[relation] ??= token;
