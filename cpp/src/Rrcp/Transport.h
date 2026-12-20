@@ -36,7 +36,7 @@
  * process (the callbacks are C function pointers with no user-data
  * parameter, the same single-flight pattern the Dacar C++ port uses).
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #pragma once

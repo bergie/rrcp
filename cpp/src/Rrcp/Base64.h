@@ -5,7 +5,7 @@
  * encoding. SPEC.md allows "base64url-or-hex" tokens; the hex form is
  * handled by decodeCap directly.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #pragma once

@@ -8,7 +8,7 @@
  * start with the grade, plain lexicographical directory sorting yields
  * strict priority-then-FIFO ordering without a separate index.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #pragma once

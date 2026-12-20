@@ -2,7 +2,7 @@
  * Spool directory architecture — SPEC.md §2, §4.2, §5, §8. Mirrors the
  * canonical Python tests/test_spool.py.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "unity.h"

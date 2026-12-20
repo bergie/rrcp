@@ -29,7 +29,7 @@
     "offline",
     "delay-tolerant"
   ],
-  "license": "CC0-1.0",
+  "license": "EUPL-1.2",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/bergie/rrcp.git",

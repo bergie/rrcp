@@ -8,7 +8,7 @@
  * acknowledgements (§4.2) — all behind the FileSystem seam (work doc #3).
  * The microReticulum transport CLA (§4.1) layers on top in a later phase.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #pragma once

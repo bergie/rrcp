@@ -6,7 +6,7 @@
  * carries the §6.2 verb loop between two never-connected nodes — every
  * job under Dacar enforcement, dispatched with bearer=sneakernet.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "unity.h"

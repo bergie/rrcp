@@ -13,7 +13,7 @@
  * delegate to) with an in-tree canonical msgpack encoder for the payload
  * container, byte-identical with the Python port and the upstream format.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #pragma once

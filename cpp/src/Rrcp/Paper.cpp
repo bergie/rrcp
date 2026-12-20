@@ -4,7 +4,7 @@
  * Sealed LXMF Paper Message seal/unseal — SPEC.md §9 (``cmd=lxm``).
  * Canonical implementation: python/rrcp/paper.py.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "Paper.h"

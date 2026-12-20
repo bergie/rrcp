@@ -2,7 +2,7 @@
  * Priority grades and ordering — SPEC.md §2.1, §2.2, §4.1. Mirrors the
  * canonical Python tests/test_grades.py.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "unity.h"

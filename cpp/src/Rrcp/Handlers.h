@@ -15,7 +15,7 @@
  * for proactive pushes. Jobs carry caps minted for this node's own
  * identity hash (this node's grants on the shared namespace).
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #pragma once

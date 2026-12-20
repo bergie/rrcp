@@ -5,7 +5,7 @@
  * the §6.2 sync-delta per-file digests. No heap allocation; the same
  * context-based API works for both one-shot and streaming digests.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #pragma once

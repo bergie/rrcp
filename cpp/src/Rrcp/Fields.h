@@ -14,7 +14,7 @@
  * Share names (envelope args) stay space-free slugs — they are Dacar
  * object labels, not file paths.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #pragma once

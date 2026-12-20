@@ -12,7 +12,7 @@
  * Every operation goes through the FileSystem seam so the same suites run
  * against POSIX loose files today and a store-backed adapter later.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #pragma once

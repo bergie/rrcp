@@ -25,7 +25,7 @@
  * provisioned state and win over CLI arguments; the CLI arguments are
  * the fallback for nodes provisioned purely from the command line.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #pragma once

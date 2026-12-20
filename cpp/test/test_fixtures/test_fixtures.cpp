@@ -4,7 +4,7 @@
  * drift-guarded by python/tests/test_fixtures.py on the Python side and
  * round-tripped byte-for-byte here (work doc #3).
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "unity.h"

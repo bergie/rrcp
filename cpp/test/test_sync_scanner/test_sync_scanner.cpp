@@ -2,7 +2,7 @@
  * RRCP C++ port — share scanner (§6.1). Mirrors the canonical Python
  * tests/test_sync_scanner.py.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "unity.h"

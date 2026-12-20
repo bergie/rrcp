@@ -5,7 +5,7 @@
  * ones, and the byte-level parity tests against the Python fixtures
  * exercise the same digest on real payloads.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "unity.h"

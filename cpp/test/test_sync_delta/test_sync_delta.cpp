@@ -2,7 +2,7 @@
  * sync-delta packed batch codec — SPEC.md §6.2. Mirrors the canonical
  * Python tests/test_sync_delta.py plus the committed parity fixture.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "unity.h"

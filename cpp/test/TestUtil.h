@@ -1,7 +1,7 @@
 /*
  * RRCP C++ port — shared Unity test helpers.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #pragma once

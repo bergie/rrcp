@@ -12,7 +12,7 @@
  * bump version vectors; unchanged files are left alone so re-scanning
  * is idempotent.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #pragma once

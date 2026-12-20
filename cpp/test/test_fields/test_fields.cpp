@@ -3,7 +3,7 @@
  * Mirrors the canonical Python tests for rrcp/sync/fields.py (quoted
  * values, escapes, real-world note names).
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "unity.h"

@@ -3,7 +3,7 @@
  * tests/test_envelope.py: round trips, validation, integrity, filename
  * convention, and the committed parity fixture.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "unity.h"

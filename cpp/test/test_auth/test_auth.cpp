@@ -1,7 +1,7 @@
 /*
  * RRCP C++ port — Dacar-backed capability enforcement (§3.1, §5).
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "unity.h"

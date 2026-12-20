@@ -1,7 +1,7 @@
 /*
  * RRCP — Reticulum-to-Reticulum Copy. Reference C++ implementation.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "Scanner.h"

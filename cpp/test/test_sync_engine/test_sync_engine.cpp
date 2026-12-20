@@ -2,7 +2,7 @@
  * RRCP C++ port — sync protocol verbs (§6.2). Mirrors the canonical
  * Python tests/test_sync_engine.py.
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "unity.h"

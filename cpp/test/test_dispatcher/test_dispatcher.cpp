@@ -3,7 +3,7 @@
  * canonical Python tests/test_dispatcher.py (minus the threading test:
  * C++ dispatch runs on the caller's thread, phase 3 adds the daemon loop).
  *
- * Dedicated to the public domain (CC0 1.0).
+ * Licensed under the EUPL-1.2 (see repository root).
  */
 
 #include "unity.h"
