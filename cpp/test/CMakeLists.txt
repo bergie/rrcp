@@ -47,6 +47,11 @@ foreach(test_dir IN LISTS RRCP_TEST_DIRS)
     add_test(NAME "${suite_name}" COMMAND "${suite_name}")
 endforeach()
 
+# The node suite drives a real Reticulum + Transport; it shares the
+# interop tools' test-cheap announce stamp policy (mining the production
+# announce stamp would take ~60 s per announce in-test).
+target_include_directories(test_node PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools")
+
 # -----------------------------------------------------------------------------
 # Two-process §4.1 transport integration over UDP loopback (native only).
 #
