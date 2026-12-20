@@ -1,16 +1,16 @@
-# Autostart: running RRCP as a persistent service
+# Autostart: RRCP as a persistent service
 
-The guides in this directory run the daemons in the foreground of an interactive shell — the right shape for a first walkthrough, but a real node is one that comes back after you close the laptop lid. This guide wires `rrcpd` (and, where wanted, `rrcp-gateway` and `rrcp-sneakernet`) into the per-user service manager of your platform so it starts at login or boot, restarts if it crashes, and keeps its logs somewhere findable.
+The guides in this directory run the daemons in the foreground of an interactive shell. That shape suits a first walkthrough. A real node comes back after you close the laptop lid. This guide wires `rrcpd` into the per-user service manager of your platform. It also covers `rrcp-gateway` and `rrcp-sneakernet` where you want them. The service starts at login or boot. It restarts after a crash. It keeps its logs somewhere findable.
 
-The scope is deliberately per-user, not system-wide: RRCP operates on user-owned spool directories and a personal Reticulum identity (`--spool`, `--identity`, the share owner key), so a per-user LaunchAgent or systemd user unit is the natural unit of deployment. A system-level daemon would run before login, fight over the RNS config directory, and force file-ownership questions that per-user services sidestep entirely.
+The scope is deliberately per-user, not system-wide. RRCP operates on user-owned spool directories and a personal RNS identity (`--spool`, `--identity`, the share owner key). A per-user LaunchAgent or systemd user unit is the natural unit of deployment. A system-level daemon runs before login. It fights over the RNS config directory. It raises file-ownership questions that per-user services avoid.
 
-Before enabling any service, walk through the relevant provisioning once ([file-sync.md](file-sync.md) for a sync node, [grant-sync.md](grant-sync.md) for a policy node): the service manager restarts a crashing daemon forever, so a missing `--identity` file or an unprovisioned `--salt` turns autostart into a crash loop. Everything below assumes the flags you pass are the ones that already work in the foreground.
+Walk through the relevant provisioning once before you enable any service. Use [file-sync.md](file-sync.md) for a sync node and [grant-sync.md](grant-sync.md) for a policy node. The service manager restarts a crashing daemon forever. A missing `--identity` file or an unprovisioned `--salt` turns autostart into a crash loop. Everything below assumes the flags you pass already work in the foreground.
 
-Both service managers share one constraint worth stating up front: neither expands `~` in the command it runs. Every path in the examples is absolute — resolve yours once and put them in the unit.
+Both service managers share one constraint. Neither expands `~` in the command it runs. Every path in the examples is absolute. Resolve your paths once and put them in the unit.
 
 ## macOS: launchd LaunchAgent
 
-A LaunchAgent is per-user: it loads when you log in, no root required, and `KeepAlive` gives you restart-on-crash with throttling. Create `~/Library/LaunchAgents/org.rrcp.rrcpd.plist` (the `Label` should match the filename):
+A LaunchAgent is per-user. It loads when you log in, and you need no root. `KeepAlive` restarts a crashed daemon with throttling. Create `~/Library/LaunchAgents/org.rrcp.rrcpd.plist`. Set the `Label` to match the filename:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -54,10 +54,10 @@ A LaunchAgent is per-user: it loads when you log in, no root required, and `Keep
 Notes on the shape:
 
 - `ProgramArguments[0]` must point at the real `rrcpd` executable in whatever environment you installed the package into (pipx, uv tool, a venv). launchd runs no shell and has no `PATH`, so a bare `rrcpd` will not resolve. Find yours with `which rrcpd`.
-- The `StandardOut`/`StandardError` paths are not optional in practice: a login-time daemon has no console, and without them the daemon's output vanishes. Create the directory first (`mkdir -p ~/.local/state/rrcp`).
-- `ThrottleInterval` keeps launchd from hammering a misconfigured daemon; ten seconds means a crash loop costs you one restart per ten seconds instead of dozens. Startup ordering is self-healing the same way it is in the foreground guide — `rrcpd` retries unreachable peers every five seconds, so the agent starting before your RNS interfaces are up is harmless.
+- The `StandardOut` and `StandardError` paths are not optional in practice. A login-time daemon has no console. Without them the output of the daemon vanishes. Create the directory first (`mkdir -p ~/.local/state/rrcp`).
+- `ThrottleInterval` protects a misconfigured daemon from rapid restarts. Ten seconds mean a crash loop costs one restart per ten seconds, not dozens. Startup ordering is self-healing, as in the foreground guide. `rrcpd` retries unreachable peers every five seconds. The agent can start before your RNS interfaces come up.
 
-Then load it (modern launchctl syntax; `gui/$UID` is your login session):
+Then load it. Modern `launchctl` syntax uses `gui/$UID` for your login session:
 
 ```sh
 mkdir -p ~/.local/state/rrcp
@@ -66,9 +66,9 @@ launchctl enable gui/$UID/org.rrcp.rrcpd
 launchctl kickstart -k gui/$UID/org.rrcp.rrcpd   # start (or restart) now, without waiting for next login
 ```
 
-Verify with `launchctl print gui/$UID/org.rrcp.rrcpd` (look for `state = running`, the PID, and `last exit code`), then tail the log files. To stop and unload: `launchctl bootout gui/$UID/org.rrcp.rrcpd`.
+Verify with `launchctl print gui/$UID/org.rrcp.rrcpd`. Look for `state = running`, the PID, and `last exit code`. Then tail the log files. To stop and unload: `launchctl bootout gui/$UID/org.rrcp.rrcpd`.
 
-If you also want the gateway to persist, duplicate the plist as `org.rrcp.gateway` with `rrcp-gateway` and its flags — one Label per service, one plist per file.
+If you also want the gateway to persist, duplicate the plist as `org.rrcp.gateway` with `rrcp-gateway` and its flags. Use one Label per service and one plist per file.
 
 ## Linux: systemd user units
 
@@ -96,7 +96,7 @@ RestartSec=5
 WantedBy=default.target
 ```
 
-`RestartSec=5` matches the daemon's own peer-retry cadence, so a restart after a network blip lands when the link is likely back. Enable and run:
+`RestartSec=5` matches the peer-retry cadence of the daemon. A restart after a network blip then lands when the link is likely back. Enable and run:
 
 ```sh
 systemctl --user daemon-reload
@@ -104,20 +104,20 @@ systemctl --user enable --now rrcpd
 journalctl --user -u rrcpd -f
 ```
 
-By default the unit stops when your last session ends. For a headless mesh node — a wall-plugged single-board computer, an always-on gateway box — enable lingering so the user manager (and with it `rrcpd`) runs from boot without anyone logging in:
+By default the unit stops when your last session ends. A headless mesh node (for example a wall-plugged single-board computer or an always-on gateway box) needs lingering. Enable it so the user manager and `rrcpd` run from boot without anyone logging in:
 
 ```sh
 sudo loginctl enable-linger you
 ```
 
-Like on macOS, each daemon gets its own unit: copy the file as `rrcp-gateway.service` with the gateway's `ExecStart` and enable it separately.
+As on macOS, each daemon gets its own unit. Copy the file as `rrcp-gateway.service` with the gateway's `ExecStart`. Enable it separately.
 
 ## What not to autostart
 
-Not everything should persist:
+Not everything belongs in a service manager:
 
-- **Sneakernet courier trips** are foreground commands by design — the stick is the bearer, and a `rrcp-sneakernet --mode load` you forgot about in a login service defeats the deliberate act of carrying it. Autostart the *node* the stick visits, not the trip itself ([sneakernet.md](sneakernet.md)).
-- **Test and CI nodes** are typically born and killed inside a single test run; a service manager that resurrects them is a bug factory.
-- **Content and mail gateways** do want persistence (they exist precisely to fetch proactively while clients sleep) — they are the model case for everything above, and for `enable-linger` on Linux specifically.
+- **Sneakernet courier trips** are foreground commands by design. The stick is the bearer. A forgotten `rrcp-sneakernet --mode load` in a login service defeats the deliberate act of carrying it. Autostart the node that the stick visits, not the trip itself ([sneakernet.md](sneakernet.md)).
+- **Test and CI nodes** live and die inside a single test run. A service manager that resurrects them is a bug factory.
+- **Content and mail gateways** need persistence. They exist to fetch proactively while clients sleep. They are the model case for everything above and for `enable-linger` on Linux.
 
-When a job does need to outlive a transient process without a service manager, the spool itself is the durability layer: an enqueued envelope survives the process dying, and custody holds it until the receiver confirms. Autostart is convenience for the common case; the spool's crash-safety is the actual guarantee.
+A job can outlive a transient process without a service manager. The spool itself is the durability layer. An enqueued envelope survives the death of the process. Custody holds it until the receiver confirms. Autostart is convenience for the common case. The crash-safe spool is the actual guarantee.
