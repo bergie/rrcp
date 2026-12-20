@@ -40,3 +40,7 @@ make test      # run test suites for all three
 ```
 
 The C++ port needs no install step beyond its toolchain (CMake or PlatformIO; the sibling [`dacar`](https://github.com/bergie/dacar) checkout supplies the Dacar C++ library); its native suites run via `make test-cpp` and the ESP32-S3 firmware target via `pio run -e esp32s3` in `cpp/`. See the language directories for per-implementation details. Design notes and conventions shared across ports are in [`AGENTS.md`](AGENTS.md).
+
+## License
+
+The specification (`SPEC.md`) and the workload profiles (`profiles/`) are dedicated to the public domain under [CC0-1.0](https://creativecommons.org/publicdomain/zero/1.0/). The reference implementations are licensed under the EUPL-1.2.
