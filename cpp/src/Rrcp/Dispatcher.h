@@ -111,6 +111,13 @@ namespace Rrcp {
 			// dispatcher.handlers in tests and daemon setup).
 			std::map<std::string, Handler>& handlers() { return _handlers; }
 
+			// The replicated share policy authorization evaluates against
+			// — the C++ counterpart of the Python and JavaScript
+			// dispatchers' public ``policy`` attribute, so embedded hosts
+			// that add handlers beyond the built-in set (the §9
+			// ``cmd=lxm`` paper handler) bind to the same state.
+			SharePolicy* policy() { return _policy; }
+
 			// Process every job currently in ``rx/``; returns receipts in
 			// filename order. Unlike ``tx/``, ``rx/`` may contain files that
 			// do not parse (they can arrive via sneakernet or a lenient

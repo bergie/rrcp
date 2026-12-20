@@ -1,6 +1,12 @@
 # Changelog
 
-## [0.4.0] - 2026-12-20
+## [Unreleased]
+
+### Added
+
+- C++ `Dispatcher::policy()` and `Node::policy()` accessors, bringing the C++ port to parity with the Python and JavaScript ones for embedded hosts: the Python and JavaScript dispatchers have always carried their replicated share policy as a public attribute (`dispatcher.policy`), so a host embedding the core can wire handlers beyond the built-in set — notably the §9 `cmd=lxm` sealed-paper handler — against the same policy state the dispatcher authorizes with (`dispatcher.handlers["lxm"] = build_lxm_handler(dispatcher.policy, identity)`). The C++ `Node` kept its policy private, leaving an embedding host unable to reach it; both accessors now expose it (the `Node` one for hosts that hold the node, the `Dispatcher` one mirroring the other ports' shape), with no change to authorization behavior.
+
+ - 2026-12-20
 
 ### Added
 
