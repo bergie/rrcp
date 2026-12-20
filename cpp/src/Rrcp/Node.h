@@ -77,6 +77,12 @@ namespace Rrcp {
 			Transport& transport() { return *_transport; }
 			Dispatcher& dispatcher() { return *_dispatcher; }
 
+			// The replicated share policy the dispatcher authorizes against.
+			// Hosts that add dispatcher handlers beyond the built-in set (the
+			// §9 ``cmd=lxm`` paper handler) bind to this same state, so
+			// policy deltas land where the allowlist evaluates.
+			SharePolicy& policy() { return *_policy; }
+
 			// One daemon iteration: announce, prune seen, dial the peer
 			// when no link is up, scan + enqueue proactive jobs, drain
 			// established links, retry stale custody. Call from the pump
