@@ -133,7 +133,7 @@ Dacar policy rides the same trip: grant and revocation deltas travel as sealed L
 - `--max-grade G` — leave `W`-grade bulk for a bigger stick; every trip is a grade-policy decision like any other bearer.
 - `--config rrcpd.conf` — the same multi-share config `rrcpd` uses, so a stick visit dispatches into every mounted share.
 
-Running the mount command while `rrcpd` is also draining the spool is safe: worst case a job travels both bearers, and §5 replay protection consumes the duplicate.
+Running the mount command while `rrcpd` is also draining the spool is safe: worst case a job travels both bearers, and §5 replay protection consumes the duplicate. Persistent `rrcpd` nodes are what make visits cheap — wire the node into your service manager ([autostart.md](autostart.md)) so islands keep accumulating spool state between trips.
 
 ## JavaScript implementation
 

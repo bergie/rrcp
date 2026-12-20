@@ -122,7 +122,7 @@ rrcpd --spool spool-a --share notes --share-root ~/notes-a \
       --peer 096f0e32eff4d7d050690ce5a29eec70
 ```
 
-`--node` is the node's name in version vectors — give every node a distinct name and never reuse one. `--interval` is the scan/manifest cadence in seconds. Both nodes can carry `--peer` pointing at each other for proactive pushes in both directions; one side suffices.
+`--node` is the node's name in version vectors — give every node a distinct name and never reuse one. `--interval` is the scan/manifest cadence in seconds. Both nodes can carry `--peer` pointing at each other for proactive pushes in both directions; one side suffices. The foreground invocation is fine for a walkthrough; once the share is proven working, wire it into your platform's per-user service manager so the node survives logins and reboots — see [autostart.md](autostart.md).
 
 ## 4. What you should see
 
