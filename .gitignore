@@ -8,3 +8,4 @@ coverage/
 .pio/
 .deps/
 .DS_Store
+.venv/

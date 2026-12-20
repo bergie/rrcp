@@ -13,7 +13,9 @@
 #   make publish         publish PyPI + npm
 #   make publish-dry     validate packaging without uploading
 
-PYTHON ?= python3
+# Prefer a local virtualenv when present (Homebrew Pythons are PEP 668
+# externally managed and refuse editable installs).
+PYTHON ?= $(if $(wildcard .venv/bin/python),$(CURDIR)/.venv/bin/python,python3)
 
 .PHONY: help install test clean release publish publish-dry
 .PHONY: install-python test-python clean-python
