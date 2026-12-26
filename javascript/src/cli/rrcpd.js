@@ -234,9 +234,14 @@ async function runDaemon(options, parsed) {
       await spool.pruneSeen(Math.trunc(Date.now() / 1000));
       nextSeenPrune = now + 3600000;
     }
-    if (now >= nextConnect && transport.links.length === 0) {
+    if (now >= nextConnect) {
       for (const mount of Object.values(mounts)) {
         if (mount.peer === null) continue;
+        // multi-peer nodes dial each peer independently: an established
+        // link to one peer must not suppress dials to the others, and a
+        // pending dial (within the retry window) needs no spam
+        if (transport.hasLinkTo(mount.peer)) continue;
+        if (transport.recentlyDialled(mount.peer)) continue;
         try {
           await transport.connect(mount.peer);
         } catch (error) {

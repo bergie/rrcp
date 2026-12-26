@@ -247,11 +247,15 @@ async function runGateway(options, parsed) {
       await spool.pruneSeen(Math.trunc(Date.now() / 1000));
       nextSeenPrune = now + 3600000;
     }
-    if (peerHash && transport.links.length === 0 && now >= nextConnect) {
-      try {
-        await transport.connect(peerHash);
-      } catch (error) {
-        process.stderr.write(`rrcp-gateway: ${error.message}\n`);
+    if (peerHash && now >= nextConnect) {
+      // an established link to a relay client must not starve the peer
+      // dial, and a pending dial (within the retry window) needs no spam
+      if (!transport.hasLinkTo(peerHash) && !transport.recentlyDialled(peerHash)) {
+        try {
+          await transport.connect(peerHash);
+        } catch (error) {
+          process.stderr.write(`rrcp-gateway: ${error.message}\n`);
+        }
       }
       nextConnect = now + 5000;
     }

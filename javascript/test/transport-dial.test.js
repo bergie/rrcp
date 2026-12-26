@@ -1,0 +1,98 @@
+// Unit tests for the per-peer dial gating (Transport.hasLinkTo and
+// Transport.recentlyDialled). A multi-peer node dials each mounted
+// share's peer independently: "some link exists" must not suppress
+// dials to the others, and a pending dial (within the retry window)
+// needs no re-dial spam — RNS times link requests out on its own.
+// Mirrors python/tests/test_transport_dial.py.
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { Transport, transportDestinationHash } from "../src/transport.js";
+
+function fakeIdentity() {
+  const hash = new Uint8Array(16);
+  crypto.getRandomValues(hash);
+  return hash;
+}
+
+const PEER_A_IDENTITY = fakeIdentity();
+const PEER_B_IDENTITY = fakeIdentity();
+const PEER_A_DEST = transportDestinationHash(PEER_A_IDENTITY);
+const PEER_B_DEST = transportDestinationHash(PEER_B_IDENTITY);
+
+function fakeLink(identityHash) {
+  return { remoteIdentity: { identityHash } };
+}
+
+function bareTransport({ links = [], dialAttempts = new Map() } = {}) {
+  const transport = Object.create(Transport.prototype);
+  transport.links = links;
+  transport.dialAttempts = dialAttempts;
+  return transport;
+}
+
+test("hasLinkTo is true for the linked peer", () => {
+  const transport = bareTransport({ links: [fakeLink(PEER_A_IDENTITY)] });
+  assert.equal(transport.hasLinkTo(PEER_A_DEST), true);
+});
+
+test("hasLinkTo is false for another peer", () => {
+  const transport = bareTransport({ links: [fakeLink(PEER_A_IDENTITY)] });
+  assert.equal(transport.hasLinkTo(PEER_B_DEST), false);
+});
+
+test("hasLinkTo is false without links", () => {
+  const transport = bareTransport();
+  assert.equal(transport.hasLinkTo(PEER_A_DEST), false);
+});
+
+test("hasLinkTo matches the right peer among several", () => {
+  const transport = bareTransport({
+    links: [fakeLink(PEER_A_IDENTITY), fakeLink(PEER_B_IDENTITY)],
+  });
+  assert.equal(transport.hasLinkTo(PEER_A_DEST), true);
+  assert.equal(transport.hasLinkTo(PEER_B_DEST), true);
+});
+
+test("hasLinkTo accepts hex strings and byte arrays for the same peer", () => {
+  const transport = bareTransport({ links: [fakeLink(PEER_A_IDENTITY)] });
+  const hex = [...PEER_A_DEST].map((b) => b.toString(16).padStart(2, "0")).join("");
+  assert.equal(transport.hasLinkTo(hex), true);
+  assert.equal(transport.hasLinkTo(PEER_A_DEST), true);
+});
+
+test("hasLinkTo is false for an unidentified link", () => {
+  const transport = bareTransport({ links: [{ remoteIdentity: null }] });
+  assert.equal(transport.hasLinkTo(PEER_A_DEST), false);
+});
+
+test("recentlyDialled is false when never dialled", () => {
+  const transport = bareTransport();
+  assert.equal(transport.recentlyDialled(PEER_A_DEST), false);
+});
+
+test("recentlyDialled is true within the window", () => {
+  const transport = bareTransport({
+    dialAttempts: new Map([[Buffer.from(PEER_A_DEST).toString("hex"), performance.now()]]),
+  });
+  assert.equal(transport.recentlyDialled(PEER_A_DEST), true);
+});
+
+test("recentlyDialled is false beyond the window", () => {
+  const transport = bareTransport({
+    dialAttempts: new Map([
+      [Buffer.from(PEER_A_DEST).toString("hex"), performance.now() - 61000],
+    ]),
+  });
+  assert.equal(transport.recentlyDialled(PEER_A_DEST), false);
+});
+
+test("recentlyDialled honors a custom window", () => {
+  const key = Buffer.from(PEER_A_DEST).toString("hex");
+  const transport = bareTransport({
+    dialAttempts: new Map([[key, performance.now() - 2000]]),
+  });
+  assert.equal(transport.recentlyDialled(PEER_A_DEST, 3000), true);
+  assert.equal(transport.recentlyDialled(PEER_A_DEST, 1000), false);
+});

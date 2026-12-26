@@ -141,6 +141,7 @@ export class Transport {
     this.maxBytes = maxBytes;
     this._now = now;
     this.links = [];
+    this.dialAttempts = new Map(); // peer dial key (hex) -> monotonic ms
     this.events = []; // [kind, detail] tuples for tests and status
   }
 
@@ -183,6 +184,12 @@ export class Transport {
         `no announced identity known for ${bytesToHex(peerIdentityHash)}`,
       );
     }
+    // recorded only after the recall succeeds: a recall failure (the
+    // peer has not announced yet) is transient and retries on the next
+    // cycle, while a dial past this point has a pending path/link
+    // request that RNS times out on its own — no re-dial spam (see
+    // recentlyDialled)
+    this.dialAttempts.set(dialKey(peerIdentityHash), performance.now());
     const destination = await Destination.OUT(
       this._name,
       DestType.SINGLE,
@@ -227,6 +234,42 @@ export class Transport {
     });
     // opportunistic drain over this link, in both directions (§4.1)
     this.drain(link).catch(() => {});
+  }
+
+  /**
+   * True when an established link's identified peer matches
+   * *destinationHash* — a multi-peer node dials each peer independently,
+   * so "some link exists" must not suppress dials to the others. Mirrors
+   * the Python `Transport.has_link_to` and the C++ `linkedTo` helper.
+   *
+   * @param {string|Uint8Array} destinationHash the peer's transport
+   *        destination hash (hex string or 16 bytes)
+   * @returns {boolean}
+   */
+  hasLinkTo(destinationHash) {
+    const wanted = dialKey(destinationHash);
+    for (const link of this.links) {
+      const remote = link?.remoteIdentity;
+      if (!remote) continue;
+      if (bytesToHex(transportDestinationHash(remote.identityHash)) === wanted)
+        return true;
+    }
+    return false;
+  }
+
+  /**
+   * True when *destinationHash* was dialled within *windowMs* — pending
+   * link requests need no re-dial spam; RNS times them out on its own.
+   * Mirrors the Python `Transport.recently_dialled`.
+   *
+   * @param {string|Uint8Array} destinationHash
+   * @param {number} [windowMs]
+   * @returns {boolean}
+   */
+  recentlyDialled(destinationHash, windowMs = 60000) {
+    const last = this.dialAttempts.get(dialKey(destinationHash));
+    if (last === undefined) return false;
+    return performance.now() - last < windowMs;
   }
 
   /** @private @param {any} link @returns {Uint8Array|null} */
@@ -429,6 +472,19 @@ export class Transport {
       return false;
     }
   }
+}
+
+/**
+ * Dial-attempt map key: lowercase hex for both hex strings and byte
+ * arrays, so the daemon loop's peer value (bytes) and the gateway's
+ * (--peer hex) share one key shape.
+ *
+ * @param {string|Uint8Array} hash
+ * @returns {string}
+ */
+function dialKey(hash) {
+  if (typeof hash === "string") return hash.toLowerCase();
+  return bytesToHex(hash);
 }
 
 /**

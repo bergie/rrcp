@@ -492,9 +492,17 @@ def run_daemon(args):
             if now >= next_seen_prune:
                 spool.prune_seen(int(time.time()))
                 next_seen_prune = now + 3600
-            if now >= next_connect and not transport.links:
+            if now >= next_connect:
                 for mount in mounts.values():
                     if mount.peer is None:
+                        continue
+                    # multi-peer nodes dial each peer independently: an
+                    # established link to one peer must not suppress
+                    # dials to the others, and a pending dial (within
+                    # the retry window) needs no spam
+                    if transport.has_link_to(mount.peer):
+                        continue
+                    if transport.recently_dialled(mount.peer):
                         continue
                     try:
                         transport.connect(mount.peer)

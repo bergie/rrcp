@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `rrcpd` (and the single-peer `rrcp-gateway`) dials each mounted share's peer independently instead of only when no link exists at all: the reconnect condition `not transport.links` (Python) / `transport.links.length === 0` (JavaScript) suppressed every dial once any link was up, so a multi-peer node with an established link to one peer never connected to the others — and on the gateway even an unrelated inbound relay link starved the peer dial — leaving jobs addressed to the unconnected peers in tx/ unbounded (same live failure mode `prune_dead_links` fixed for corpse links). The daemon loops now skip a peer only when an established link's identified remote matches that peer's `rrcp.transport` destination hash (`Transport.has_link_to` / `hasLinkTo`, mirroring the C++ port's `linkedTo` helper shipped in 0.4.1) or it was dialled within the 60-second retry window (`Transport.recently_dialled` / `recentlyDialled`, RNS times pending link requests out on its own) — a dial is recorded against the window only after the peer identity recall succeeds, so a peer that has not announced yet is retried on the next cycle rather than throttled. Unit tests for the gating in both ports (`test_transport_dial.py`, `test/transport-dial.test.js`).
+
 ## [0.4.1] - 2026-12-20
 
 ### Added

@@ -9,3 +9,4 @@ coverage/
 .deps/
 .DS_Store
 .venv/
+RELEASE_NOTES.md

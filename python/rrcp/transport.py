@@ -100,6 +100,7 @@ class Transport:
         self.custody_retry = custody_retry
         self._now = now
         self.links = []
+        self.dial_attempts = {}  # peer destination hash -> monotonic time
         self.events = []  # (kind, detail) tuples for tests and status
         # drain runs from both the daemon loop and RNS callback threads;
         # re-entrancy would double-send jobs (caught by seen/ dedup on the
@@ -134,6 +135,11 @@ class Transport:
             raise ConnectionError(
                 "no announced identity known for " + bytes(destination_hash).hex()
             )
+        # recorded only after the recall succeeds: a recall failure (the
+        # peer has not announced yet) is transient and retries on the next
+        # cycle, while a dial past this point has a pending path/link
+        # request that RNS times out on its own — no re-dial spam
+        self.dial_attempts[bytes(destination_hash)] = time.monotonic()
         destination = RNS.Destination(
             remote_identity,
             RNS.Destination.OUT,
@@ -176,6 +182,26 @@ class Transport:
         # attest our identity so the peer can authorize caps against it
         link.identify(self.identity)
         self.drain(link)
+
+    def has_link_to(self, destination_hash):
+        """True when an established link's identified peer matches
+        *destination_hash* — a multi-peer node dials each peer
+        independently, so "some link exists" must not suppress dials to
+        the others."""
+        wanted = bytes(destination_hash)
+        for link in self.links:
+            if self._remote_destination_hash(link) == wanted:
+                return True
+        return False
+
+    def recently_dialled(self, destination_hash, window=60.0):
+        """True when *destination_hash* was dialled within *window*
+        seconds — pending link requests need no re-dial spam; RNS times
+        them out on its own."""
+        last = self.dial_attempts.get(bytes(destination_hash))
+        if last is None:
+            return False
+        return (time.monotonic() - last) < window
 
     def _remote_destination_hash(self, link):
         """The remote end's ``rrcp.transport`` destination hash, or None."""
