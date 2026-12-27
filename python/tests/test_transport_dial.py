@@ -162,9 +162,39 @@ class ConnectPathRequestTests(unittest.TestCase):
         # response lands, the recall succeeds and the dial proceeds
         # immediately — the window delays only the (stamped) path request
         with mock.patch.object(RNS.Identity, "recall", return_value=mock.Mock()), \
+             mock.patch.object(RNS.Transport, "has_path", return_value=True), \
              mock.patch.object(RNS.Transport, "request_path") as request_path, \
              mock.patch("RNS.Destination"), \
              mock.patch("RNS.Link"):
             self.transport.connect(PEER_A_DEST)
         request_path.assert_not_called()
         self.assertIn(PEER_A_DEST, self.transport.dial_attempts)
+
+    def test_recalled_identity_with_expired_path_requests_path(self):
+        # the identity survives in the announce cache but the path has
+        # expired: RNS.Link waits for a known path without ever asking
+        # for one, so connect() must request the path and defer the dial
+        with mock.patch.object(RNS.Identity, "recall", return_value=mock.Mock()), \
+             mock.patch.object(RNS.Transport, "has_path", return_value=False), \
+             mock.patch.object(RNS.Transport, "request_path") as request_path, \
+             mock.patch("RNS.Destination"), \
+             mock.patch("RNS.Link") as link:
+            with self.assertRaises(ConnectionError):
+                self.transport.connect(PEER_A_DEST)
+        request_path.assert_called_once_with(PEER_A_DEST)
+        link.assert_not_called()
+        self.assertIn(PEER_A_DEST, self.transport.path_requests)
+        # no dial recorded: dial_attempts means "a link request is
+        # pending" — recording here would make the daemon skip connect
+        # for the whole window after the path has already arrived
+        self.assertNotIn(PEER_A_DEST, self.transport.dial_attempts)
+
+    def test_expired_path_request_is_throttled(self):
+        with mock.patch.object(RNS.Identity, "recall", return_value=mock.Mock()), \
+             mock.patch.object(RNS.Transport, "has_path", return_value=False), \
+             mock.patch.object(RNS.Transport, "request_path") as request_path:
+            for _ in range(5):
+                with self.assertRaises(ConnectionError):
+                    self.transport.connect(PEER_A_DEST)
+        # five dial cycles, one stamped path request
+        request_path.assert_called_once()

@@ -134,24 +134,21 @@ namespace Rrcp {
 			// do not propagate to leaf clients — but path requests do, and
 			// the path response carries the announce data. Ask the network
 			// instead of waiting for an announce that never comes; the
-			// next cycle's recall then succeeds. A path request is
-			// proof-of-work stamped on RNS >= 1.6.2, so it is throttled to
-			// one per peer per window — re-asking every dial cycle would
-			// burn CPU for a peer that cannot answer yet.
-			const std::string key = destinationHash.toHex();
-			const double now = RNS::Utilities::OS::time();
-			const double last = _pathRequests.count(key) ? _pathRequests.at(key) : -1.0;
-			const char* pending;
-			if (now - last < PATH_REQUEST_WINDOW) {
-				pending = "path request pending";
-			} else {
-				_pathRequests[key] = now;
-				RNS::Transport::request_path(destinationHash);
-				pending = "path requested";
-			}
+			// next cycle's recall then succeeds.
 			throw Error(
 				"no announced identity known for " + destinationHash.toHex() +
-				" (" + pending + ")"
+				" (" + requestPathThrottled(destinationHash) + ")"
+			);
+		}
+		// A recalled identity with an expired path: microReticulum's
+		// Link::initiate() sends the link request without checking path
+		// existence and never requests a path, so the dial would time out
+		// every cycle without ever asking the network. Ask; the next
+		// cycle dials over the resolved path.
+		if (!RNS::Transport::has_path(destinationHash)) {
+			throw Error(
+				"path to peer " + destinationHash.toHex() +
+				" expired (" + requestPathThrottled(destinationHash) + ")"
 			);
 		}
 		RNS::Destination destination(
@@ -449,6 +446,21 @@ namespace Rrcp {
 			return {};
 		}
 		return _spool->retryStaleCustody(timeNow(), timeout != 0 ? timeout : _custodyRetry);
+	}
+
+	std::string Transport::requestPathThrottled(const RNS::Bytes& destinationHash) {
+		// Path requests are proof-of-work stamped on RNS >= 1.6.2, so a
+		// peer whose path is unknown re-asks at most once per window
+		// instead of on every dial cycle.
+		const std::string key = destinationHash.toHex();
+		const double now = RNS::Utilities::OS::time();
+		const double last = _pathRequests.count(key) ? _pathRequests.at(key) : -1.0;
+		if (now - last < PATH_REQUEST_WINDOW) {
+			return "path request pending";
+		}
+		_pathRequests[key] = now;
+		RNS::Transport::request_path(destinationHash);
+		return "path requested";
 	}
 
 	uint32_t Transport::timeNow() const {

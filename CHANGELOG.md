@@ -1,10 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `rrcpd` re-dials an expired-path peer within one cycle of the path resolving: `connect()` recorded the peer into the dial retry window before the new `has_path` check, so an expired path made the daemon skip connect for the whole 60-second window — including after the path response had already landed. The dial record now happens only when a link request is actually going out (`dial_attempts` means "a link request is pending"); the expired-path branch raises with the same throttled path-request semantics as the recall failure (`(path requested)` / `(path request pending)`) and records no dial. Python `test_transport_dial.py` pins the no-dial record and the per-window throttle on the expired-path branch.
+
+### Changed
+
+- RNS ≥ 1.6.2 stamp minting is forced in-process on the Python port: `RNS.Stamps.POOLING_THRESHOLD_COST` and `RNS.Stamps.KEYSTAMP_POOLING_THRESHOLD` are pinned above every realistic stamp cost, so announce and link-request stamps never fork worker processes — the worker manager on Python ≥ 3.14 and `job_linux`'s direct fork otherwise intermittently deadlock the children when the stamper thread forks while RNS's RPC threads are live (0% CPU, stamps never complete, link establishment and announces stall). Announce stamps are cached and minted once; link keystamps cost a one-time second-scale delay per peer link. The JavaScript port already mints in a worker thread (`useNodeStamper`) and microReticulum stamps in-process — no port changes.
+
 ## [0.4.4] - 2026-12-27
 
 ### Added
 
 - Path request on recall failure (profiles/file-sync §4.1 boundary-mode uplinks) in all three implementations: behind a transport hop, peer announces do not propagate to leaf clients — but path requests do, and the path response carries the announce data. `Transport.connect` no longer errors cycle after cycle waiting for an announce that never comes: a recall failure now asks the network (`RNS.Transport.request_path` / `requestPath`) before raising, appending `(path requested)` — or `(path request pending)` within the window — to the reason, and the next cycle's recall then succeeds. Path requests are proof-of-work stamped on RNS ≥ 1.6.2, so each port throttles them to one per peer per 60-second window (`PATH_REQUEST_WINDOW_SECONDS` / `PATH_REQUEST_WINDOW_MS` / `PATH_REQUEST_WINDOW`) on its own map, separate from the dial retry window: a failed recall still records no dial, the cheap local recall keeps running every cycle, and once the path response lands the dial proceeds within one cycle instead of after the window. Python `test_transport_dial.py`, JavaScript `test/transport-dial.test.js`; the C++ `Transport::connect` mirrors the behavior (its loop is exercised by the two-process transport suite).
+
+- Expired-path dials hang silently: `RNS.Link` waits for a known path but never requests one, so a recalled identity whose path entry had expired produced a dial that never established and never errored — the spool backed up behind it. `connect()` now checks `has_path` after a successful recall and requests the path (through the same per-peer throttle), deferring the dial to the next cycle. Tested with the expired-path case and the path-present dial.
 
 - Drain fairness (profiles/file-sync §5 grade starvation) in all three implementations: the drain pass caps grade-A sends at `A_GRADE_BUDGET` (32) per pass — priority-then-FIFO spool order let a steady stream of grade-A traffic (periodic manifests) starve grade-G bulk (deltas, content-sync batches) indefinitely; the live bootstrap backlog once sat behind ~1500 manifests. Flash (0) is never budgeted (safety traffic is exempt); budgeted A jobs wait for the next pass, so every pass reaches grade G. Python `Transport.drain` (`test_drain_fairness.py`: G-under-pressure, flash exemption, and the no-budget regression guard), JavaScript `Transport.drain` (`test/transport-fairness.test.js`, driving the real drain loop against a fake spool), C++ `Transport::drainLocked` with the policy extracted as the pure `drainBudgetAllows` helper (`test_drain`, since the loop itself needs a live RNS link).
 

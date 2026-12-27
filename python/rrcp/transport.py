@@ -91,17 +91,20 @@ class Transport:
         for attr in ("STAMPS_ENFORCED", "LR_STAMPS_ENFORCED"):
             if hasattr(RNS.Transport, attr):
                 setattr(RNS.Transport, attr, bool(stamps))
-        # RNS >= 1.6.2 enables its multiprocessing stamp worker manager on
-        # Python >= 3.14 (RNS/Stamps.py USE_WORKER_MANAGER). The manager
-        # forks while RNS's RPC threads are live in this process and the
-        # worker children deadlock (0% CPU, announce stamps never
-        # complete, destination never announces — observed on a 2-core
-        # Python 3.14 VPS; the direct-fork job_linux path works). Disable
-        # the manager: daemon announce stamps are infrequent, so the
-        # per-job fork cost is immaterial.
+        # RNS >= 1.6.2 mints announce and link-request stamps in forked
+        # worker processes on Linux: the worker manager on Python >= 3.14
+        # and job_linux's direct fork otherwise. Forking from the stamper
+        # thread while RNS's RPC threads are live intermittently
+        # deadlocks the children (0% CPU, stamps never complete — link
+        # establishment and announces stall). Force the in-process
+        # single-core stamper for every cost: deterministic, no fork.
+        # Announce stamps are cached and minted once; link keystamps cost
+        # a one-time second-scale delay per peer link.
         try:
             from RNS import Stamps as RNS_Stamps
             RNS_Stamps.USE_WORKER_MANAGER = False
+            RNS_Stamps.POOLING_THRESHOLD_COST = 999
+            RNS_Stamps.KEYSTAMP_POOLING_THRESHOLD = 999
         except ImportError:
             pass
         self.identity = identity
@@ -164,9 +167,29 @@ class Transport:
                 + bytes(destination_hash).hex()
                 + f" ({pending})"
             )
-        # recorded only after the recall succeeds: a recall failure (the
-        # peer has not announced yet) is transient and retries on the next
-        # cycle, while a dial past this point has a pending path/link
+        # A recalled identity with an expired path: RNS.Link waits for a
+        # known path but never requests one, so the dial would hang
+        # silently forever. Ask the network (throttled like the recall
+        # failure above — the request is stamped on RNS >= 1.6.2); the
+        # next cycle dials over the resolved path. No dial is recorded:
+        # dial_attempts means "a link request is pending", and recording
+        # here would make the daemon skip connect for the whole window
+        # after the path has already arrived.
+        if not RNS.Transport.has_path(bytes(destination_hash)):
+            if self.recently_requested_path(destination_hash):
+                pending = "path request pending"
+            else:
+                self.path_requests[bytes(destination_hash)] = time.monotonic()
+                RNS.Transport.request_path(bytes(destination_hash))
+                pending = "path requested"
+            raise ConnectionError(
+                "path to peer "
+                + bytes(destination_hash).hex()
+                + f" expired ({pending})"
+            )
+        # recorded only when a link request is actually going out: a
+        # recall or path failure above is transient and retries on the
+        # next cycle, while a dial past this point has a pending link
         # request that RNS times out on its own — no re-dial spam
         self.dial_attempts[bytes(destination_hash)] = time.monotonic()
         destination = RNS.Destination(

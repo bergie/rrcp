@@ -178,6 +178,13 @@ namespace Rrcp {
 
 			uint32_t timeNow() const;
 
+			// Ask the network for *destinationHash*'s path, throttled to one
+			// per peer per PATH_REQUEST_WINDOW (path requests are
+			// proof-of-work stamped on RNS >= 1.6.2). Returns the failure
+			// reason suffix: "path requested" when a request went out,
+			// "path request pending" within the window.
+			std::string requestPathThrottled(const RNS::Bytes& destinationHash);
+
 			RNS::Identity& _identity;
 			Spool* _spool;
 			Dispatcher* _dispatcher;
