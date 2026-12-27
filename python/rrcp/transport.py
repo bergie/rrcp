@@ -49,6 +49,12 @@ A_GRADE_BUDGET = 32
 #: (§4.2, configurable via the ``custody_retry`` option).
 CUSTODY_RETRY_SECONDS = 300
 
+#: Minimum spacing between path requests for one peer (seconds). Path
+#: requests are proof-of-work stamped on RNS >= 1.6.2, so a leaf client
+#: behind a transport hop re-asks at most once per window instead of on
+#: every dial cycle.
+PATH_REQUEST_WINDOW_SECONDS = 60.0
+
 
 class Transport:
     """One RNS destination driving a spool (§4.1 primary CLA).
@@ -107,6 +113,7 @@ class Transport:
         self._now = now
         self.links = []
         self.dial_attempts = {}  # peer destination hash -> monotonic time
+        self.path_requests = {}  # peer destination hash -> monotonic time
         self.events = []  # (kind, detail) tuples for tests and status
         # drain runs from both the daemon loop and RNS callback threads;
         # re-entrancy would double-send jobs (caught by seen/ dedup on the
@@ -142,12 +149,20 @@ class Transport:
             # do not propagate to leaf clients — but path requests do, and
             # the path response carries the announce data. Ask the network
             # instead of waiting for an announce that never comes; the
-            # next cycle's recall then succeeds.
-            RNS.Transport.request_path(bytes(destination_hash))
+            # next cycle's recall then succeeds. A path request is
+            # proof-of-work stamped on RNS >= 1.6.2, so it is throttled to
+            # one per peer per window — re-asking every dial cycle would
+            # burn CPU for a peer that cannot answer yet.
+            if self.recently_requested_path(destination_hash):
+                pending = "path request pending"
+            else:
+                self.path_requests[bytes(destination_hash)] = time.monotonic()
+                RNS.Transport.request_path(bytes(destination_hash))
+                pending = "path requested"
             raise ConnectionError(
                 "no announced identity known for "
                 + bytes(destination_hash).hex()
-                + " (path requested)"
+                + f" ({pending})"
             )
         # recorded only after the recall succeeds: a recall failure (the
         # peer has not announced yet) is transient and retries on the next
@@ -213,6 +228,15 @@ class Transport:
         seconds — pending link requests need no re-dial spam; RNS times
         them out on its own."""
         last = self.dial_attempts.get(bytes(destination_hash))
+        if last is None:
+            return False
+        return (time.monotonic() - last) < window
+
+    def recently_requested_path(self, destination_hash, window=PATH_REQUEST_WINDOW_SECONDS):
+        """True when a path request for *destination_hash* went out within
+        *window* seconds — path requests are proof-of-work stamped on
+        RNS >= 1.6.2, so one per peer per window is the ceiling."""
+        last = self.path_requests.get(bytes(destination_hash))
         if last is None:
             return False
         return (time.monotonic() - last) < window

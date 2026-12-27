@@ -25,10 +25,11 @@ function fakeLink(identityHash) {
   return { remoteIdentity: { identityHash } };
 }
 
-function bareTransport({ links = [], dialAttempts = new Map() } = {}) {
+function bareTransport({ links = [], dialAttempts = new Map(), pathRequests = new Map() } = {}) {
   const transport = Object.create(Transport.prototype);
   transport.links = links;
   transport.dialAttempts = dialAttempts;
+  transport.pathRequests = pathRequests;
   return transport;
 }
 
@@ -120,6 +121,51 @@ test("connect requests a path when the recall fails, without recording a dial", 
   );
   assert.equal(requestPathCalls.length, 1);
   assert.deepEqual(requestPathCalls[0], PEER_A_DEST);
-  // a failed recall is not a dial: no throttle recorded
+  // the path request is throttled, the dial is not: a failed recall
+  // records no dial against the retry window
   assert.equal(transport.dialAttempts.size, 0);
+  assert.equal(transport.pathRequests.size, 1);
+});
+
+test("path requests are throttled to one per peer per window", async () => {
+  const requestPathCalls = [];
+  const transport = bareTransport();
+  transport.rns = {
+    transport: {
+      recallIdentity: async () => null,
+      requestPath: async (hash) => {
+        requestPathCalls.push(hash);
+      },
+    },
+  };
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await assert.rejects(
+      () => transport.connect(PEER_A_DEST),
+      attempt === 0 ? /\(path requested\)/ : /\(path request pending\)/,
+    );
+  }
+  // five dial cycles, one stamped path request
+  assert.equal(requestPathCalls.length, 1);
+});
+
+test("the path request fires again after the window", async () => {
+  const requestPathCalls = [];
+  const transport = bareTransport();
+  transport.pathRequests.set(
+    Buffer.from(PEER_A_DEST).toString("hex"),
+    performance.now() - 61000,
+  );
+  transport.rns = {
+    transport: {
+      recallIdentity: async () => null,
+      requestPath: async (hash) => {
+        requestPathCalls.push(hash);
+      },
+    },
+  };
+  await assert.rejects(
+    () => transport.connect(PEER_A_DEST),
+    /\(path requested\)/,
+  );
+  assert.equal(requestPathCalls.length, 1);
 });

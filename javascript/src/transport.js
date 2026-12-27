@@ -37,6 +37,14 @@ export const SMALL_JOB_BYTES = 380;
 export const A_GRADE_BUDGET = 32;
 
 /**
+ * Minimum spacing between path requests for one peer (ms). Path requests
+ * are proof-of-work stamped on RNS >= 1.6.2, so a leaf client behind a
+ * transport hop re-asks at most once per window instead of on every dial
+ * cycle.
+ */
+export const PATH_REQUEST_WINDOW_MS = 60000;
+
+/**
  * Default retransmit timeout for custody jobs awaiting CCS acceptance
  * (§4.2, configurable via the `custodyRetry` option).
  */
@@ -150,6 +158,7 @@ export class Transport {
     this._now = now;
     this.links = [];
     this.dialAttempts = new Map(); // peer dial key (hex) -> monotonic ms
+    this.pathRequests = new Map(); // peer dial key (hex) -> monotonic ms
     this.events = []; // [kind, detail] tuples for tests and status
   }
 
@@ -192,10 +201,19 @@ export class Transport {
       // not propagate to leaf clients — but path requests do, and the
       // path response carries the announce data. Ask the network instead
       // of waiting for an announce that never comes; the next cycle's
-      // recall then succeeds.
-      await this.rns.transport.requestPath?.(peerIdentityHash).catch(() => {});
+      // recall then succeeds. A path request is proof-of-work stamped on
+      // RNS >= 1.6.2, so it is throttled to one per peer per window —
+      // re-asking every dial cycle would burn CPU for a peer that
+      // cannot answer yet.
+      const pending = this.recentlyRequestedPath(peerIdentityHash)
+        ? "path request pending"
+        : "path requested";
+      if (pending === "path requested") {
+        this.pathRequests.set(dialKey(peerIdentityHash), performance.now());
+        await this.rns.transport.requestPath?.(peerIdentityHash).catch(() => {});
+      }
       throw new Error(
-        `no announced identity known for ${bytesToHex(peerIdentityHash)} (path requested)`,
+        `no announced identity known for ${bytesToHex(peerIdentityHash)} (${pending})`,
       );
     }
     // recorded only after the recall succeeds: a recall failure (the
@@ -282,6 +300,21 @@ export class Transport {
    */
   recentlyDialled(destinationHash, windowMs = 60000) {
     const last = this.dialAttempts.get(dialKey(destinationHash));
+    if (last === undefined) return false;
+    return performance.now() - last < windowMs;
+  }
+
+  /**
+   * True when a path request for *destinationHash* went out within
+   * *windowMs* — path requests are proof-of-work stamped on RNS >= 1.6.2,
+   * so one per peer per window is the ceiling.
+   *
+   * @param {string|Uint8Array} destinationHash
+   * @param {number} [windowMs]
+   * @returns {boolean}
+   */
+  recentlyRequestedPath(destinationHash, windowMs = PATH_REQUEST_WINDOW_MS) {
+    const last = this.pathRequests.get(dialKey(destinationHash));
     if (last === undefined) return false;
     return performance.now() - last < windowMs;
   }

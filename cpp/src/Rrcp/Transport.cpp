@@ -134,10 +134,24 @@ namespace Rrcp {
 			// do not propagate to leaf clients — but path requests do, and
 			// the path response carries the announce data. Ask the network
 			// instead of waiting for an announce that never comes; the
-			// next cycle's recall then succeeds.
-			RNS::Transport::request_path(destinationHash);
+			// next cycle's recall then succeeds. A path request is
+			// proof-of-work stamped on RNS >= 1.6.2, so it is throttled to
+			// one per peer per window — re-asking every dial cycle would
+			// burn CPU for a peer that cannot answer yet.
+			const std::string key = destinationHash.toHex();
+			const double now = RNS::Utilities::OS::time();
+			const double last = _pathRequests.count(key) ? _pathRequests.at(key) : -1.0;
+			const char* pending;
+			if (now - last < PATH_REQUEST_WINDOW) {
+				pending = "path request pending";
+			} else {
+				_pathRequests[key] = now;
+				RNS::Transport::request_path(destinationHash);
+				pending = "path requested";
+			}
 			throw Error(
-				"no announced identity known for " + destinationHash.toHex() + " (path requested)"
+				"no announced identity known for " + destinationHash.toHex() +
+				" (" + pending + ")"
 			);
 		}
 		RNS::Destination destination(

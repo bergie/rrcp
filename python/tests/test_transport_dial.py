@@ -38,6 +38,7 @@ def bare_transport(links=(), dial_attempts=None):
     transport = Transport.__new__(Transport)
     transport.links = list(links)
     transport.dial_attempts = dict(dial_attempts or {})
+    transport.path_requests = {}
     return transport
 
 
@@ -114,15 +115,56 @@ class ConnectPathRequestTests(unittest.TestCase):
     """Behind a transport hop, peer announces never propagate to leaf
     clients (boundary-mode uplinks); a recall failure must ask the
     network for a path instead of erroring until an announce that never
-    comes."""
+    comes. Path requests are proof-of-work stamped on RNS >= 1.6.2, so
+    they are throttled to one per peer per window."""
+
+    def setUp(self):
+        self.transport = bare_transport()
+        self.transport._app_name = "rrcp"
+        self.transport._aspect = "transport"
 
     def test_recall_failure_requests_path(self):
-        transport = bare_transport()
         with mock.patch.object(RNS.Identity, "recall", return_value=None) as recall, \
              mock.patch.object(RNS.Transport, "request_path") as request_path:
             with self.assertRaises(ConnectionError):
-                transport.connect(PEER_A_DEST)
+                self.transport.connect(PEER_A_DEST)
         recall.assert_called_once_with(PEER_A_DEST)
         request_path.assert_called_once_with(PEER_A_DEST)
-        # a failed recall is not a dial: no throttle recorded
-        self.assertNotIn(PEER_A_DEST, transport.dial_attempts)
+        # the path request is throttled, the dial is not: a failed recall
+        # records no dial against the retry window
+        self.assertNotIn(PEER_A_DEST, self.transport.dial_attempts)
+        self.assertIn(PEER_A_DEST, self.transport.path_requests)
+
+    def test_path_request_throttled_within_window(self):
+        import time
+
+        with mock.patch.object(RNS.Identity, "recall", return_value=None), \
+             mock.patch.object(RNS.Transport, "request_path") as request_path:
+            for _ in range(5):
+                with self.assertRaises(ConnectionError):
+                    self.transport.connect(PEER_A_DEST)
+        # five dial cycles, one stamped path request
+        request_path.assert_called_once()
+
+    def test_path_request_fires_again_after_the_window(self):
+        import time
+
+        self.transport.path_requests[PEER_A_DEST] = time.monotonic() - 61.0
+        with mock.patch.object(RNS.Identity, "recall", return_value=None), \
+             mock.patch.object(RNS.Transport, "request_path") as request_path:
+            with self.assertRaises(ConnectionError):
+                self.transport.connect(PEER_A_DEST)
+        request_path.assert_called_once()
+
+    def test_dial_happens_within_one_cycle_once_the_path_arrives(self):
+        # the throttle lives inside connect() on its own map, so the
+        # daemon's cheap recall keeps running every cycle: when the path
+        # response lands, the recall succeeds and the dial proceeds
+        # immediately — the window delays only the (stamped) path request
+        with mock.patch.object(RNS.Identity, "recall", return_value=mock.Mock()), \
+             mock.patch.object(RNS.Transport, "request_path") as request_path, \
+             mock.patch("RNS.Destination"), \
+             mock.patch("RNS.Link"):
+            self.transport.connect(PEER_A_DEST)
+        request_path.assert_not_called()
+        self.assertIn(PEER_A_DEST, self.transport.dial_attempts)

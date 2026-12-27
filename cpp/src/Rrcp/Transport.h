@@ -71,6 +71,12 @@ namespace Rrcp {
 	// (§4.2, configurable via the ``custody_retry`` option).
 	constexpr uint32_t CUSTODY_RETRY_SECONDS = 300;
 
+	// Minimum spacing between path requests for one peer (seconds). Path
+	// requests are proof-of-work stamped on RNS >= 1.6.2, so a leaf client
+	// behind a transport hop re-asks at most once per window instead of on
+	// every dial cycle.
+	constexpr double PATH_REQUEST_WINDOW = 60.0;
+
 	// The drain-fairness send decision (profiles/file-sync §5 grade
 	// starvation): priority-then-FIFO spool order lets a steady stream of
 	// grade-A traffic (periodic manifests) starve grade-G bulk
@@ -186,6 +192,10 @@ namespace Rrcp {
 			// inbound bulk transfer concludes at a time
 			RNS::Link _lastInboundLink;
 			bool _draining = false;
+
+			// Path-request throttle (see PATH_REQUEST_WINDOW): peer
+			// destination hash hex -> the OS time of the last request.
+			std::map<std::string, double> _pathRequests;
 	};
 
 }
