@@ -116,8 +116,12 @@ namespace Rrcp {
 		// -1 means wall clock; tests pin the clock for determinism.
 		int64_t now = -1;
 
-		// Daemon-loop intervals (seconds of monotonic time).
-		double announceInterval = 5.0;
+		// Daemon-loop intervals (seconds of monotonic time). Announces are
+		// rate-limited by receivers: re-announcing on the dial interval (5s)
+		// hammers every receiver's announce rate table until announces are
+		// rate-blocked and paths expire unrefreshed. Five minutes matches
+		// RNS path lifetimes (hours) with ample refresh coverage.
+		double announceInterval = 300.0;
 		double scanInterval = 30.0;
 		double connectInterval = 5.0;
 	};

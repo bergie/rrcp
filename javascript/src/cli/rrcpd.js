@@ -240,7 +240,13 @@ async function runDaemon(options, parsed) {
     const now = Date.now();
     if (now >= nextAnnounce) {
       await transport.announce();
-      nextAnnounce = now + 5000;
+      // Announce every five minutes: RNS path entries live for hours, and
+      // re-announcing on every dial cycle (5s) hammers every receiver's
+      // announce rate table until announces are rate-blocked — after
+      // which paths expire with no refresh ever arriving, and new peers
+      // cannot dial in at all. The first announce still runs on the first
+      // cycle, so startup discovery is unchanged.
+      nextAnnounce = now + 300000;
     }
     if (now >= nextSeenPrune) {
       await spool.pruneSeen(Math.trunc(Date.now() / 1000));

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Announce cadence (all three implementations): the daemons re-announced on every 5-second dial cycle, hammering every receiver's announce rate table until announces were rate-blocked — after which paths expired with no refresh ever arriving, so new peers could not dial in at all while already-established links kept working (the observed fleet state). The daemons now announce every five minutes (`rrcpd`/`rrcp-gateway` loop constant, `NodeOptions.announceInterval`); RNS path entries live for hours, so refresh coverage is unchanged, and a peer's first announce still goes out on the first daemon cycle so startup discovery is unchanged.
+
 ### Fixed
 
 - `rrcpd` re-dials an expired-path peer within one cycle of the path resolving: `connect()` recorded the peer into the dial retry window before the new `has_path` check, so an expired path made the daemon skip connect for the whole 60-second window — including after the path response had already landed. The dial record now happens only when a link request is actually going out (`dial_attempts` means "a link request is pending"); the expired-path branch raises with the same throttled path-request semantics as the recall failure (`(path requested)` / `(path request pending)`) and records no dial. Python `test_transport_dial.py` pins the no-dial record and the per-window throttle on the expired-path branch.

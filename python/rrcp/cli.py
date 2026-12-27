@@ -547,7 +547,12 @@ def run_daemon(args):
             now = time.monotonic()
             if now >= next_announce:
                 transport.announce()
-                next_announce = now + 5
+                # Announce every five minutes: RNS path entries live for
+                # hours, and re-announcing on every dial cycle (5s) hammers
+                # every receiver's announce rate table until announces are
+                # rate-blocked — after which paths expire with no refresh
+                # ever arriving, and new peers cannot dial in at all.
+                next_announce = now + 300
             if now >= next_seen_prune:
                 spool.prune_seen(int(time.time()))
                 next_seen_prune = now + 3600
