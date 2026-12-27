@@ -28,6 +28,7 @@ from .auth import (
     owner_hash_from_public_key,
     parse_caps,
 )
+from .content import ContentStore
 from .custody import parse_ccs
 from .commands.lxm import build_lxm_handler
 from .dispatcher import Dispatcher
@@ -150,7 +151,7 @@ def parse_share_config(path):
     return shares, global_caps
 
 
-def build_handlers(mounts, spool, identity_hash, policy=None, identity=None, ttl=DEFAULT_TTL, now=None):
+def build_handlers(mounts, spool, identity_hash, policy=None, identity=None, ttl=DEFAULT_TTL, now=None, content_store=None):
     """Return the allowlisted §6.2 handlers wired to reply-job enqueueing.
 
     *mounts* maps share name to :class:`ShareMount`. Handlers route by
@@ -231,12 +232,18 @@ def build_handlers(mounts, spool, identity_hash, policy=None, identity=None, ttl
             enqueue(mount, "sync-delta", "G", decision.delta, RELATION_WRITE, reply_to)
         if not args.get("no_ack"):
             # answer with our own manifest so the sender discovers local-
-            # only edits; flagged no_ack=1 so the exchange terminates
-            reply = manifest_envelope(
-                engine, mount.authority, identity_hash, reply_to, now=_time()
-            )
-            reply.fields["args"] += " no_ack=1"
-            spool.enqueue(reply)
+            # only edits; flagged no_ack=1 so the exchange terminates.
+            # A read-only mount cannot mint the reply's write cap: skip
+            # the reply (the pull/delta answers above already went out).
+            try:
+                reply = manifest_envelope(
+                    engine, mount.authority, identity_hash, reply_to, now=_time()
+                )
+            except KeyError:
+                pass
+            else:
+                reply.fields["args"] += " no_ack=1"
+                spool.enqueue(reply)
 
     def sync_pull(envelope, args, context=None):
         mount = mount_for(args)
@@ -288,12 +295,31 @@ def build_handlers(mounts, spool, identity_hash, policy=None, identity=None, ttl
         """Accept a disposition report (§3.1). The dispatcher's xferlog
         already accounts the record; nothing further to do."""
 
+    def content_sync_handler(envelope, args, context=None):
+        """Apply a content-sync batch into the local content store
+        (profiles/content-sync.md §4.1); the §5 authorization has already
+        verified the sender's write grant on the collection object."""
+        stats = content_store.apply_batch(envelope.payload)
+        print(
+            f"rrcpd: content-sync {stats['slots']} slots, {stats['items']} items,"
+            f" {stats['articles']} articles, {stats['stale']} stale,"
+            f" {stats['invalid']} invalid",
+            file=sys.stderr,
+        )
+
     return {
         "sync-manifest": sync_manifest,
         "sync-pull": sync_pull,
         "sync-delta": sync_delta,
         "rrcp-ccs": rrcp_ccs,
         "rrcp-report": rrcp_report,
+        **(
+            {
+                "content-sync": content_sync_handler,
+            }
+            if content_store is not None
+            else {}
+        ),
         **(
             {
                 "lxm": build_lxm_handler(policy, identity),
@@ -450,7 +476,16 @@ def build_core(args, identity_hash, identity=None):
         owner_public_key=owner_public_key,
         identity_hash=identity_hash,
     )
-    handlers = build_handlers(mounts, spool, identity_hash, policy=policy, identity=identity)
+    content_root = getattr(args, "content_root", None) or os.path.join(args.spool, "content")
+    content_store = ContentStore(content_root, now=getattr(args, "now", None))
+    handlers = build_handlers(
+        mounts,
+        spool,
+        identity_hash,
+        policy=policy,
+        identity=identity,
+        content_store=content_store,
+    )
     dispatcher = Dispatcher(spool, policy, handlers)
     return spool, mounts, dispatcher
 
@@ -541,11 +576,21 @@ def run_daemon(args):
                         # one-sided changes even without local edits; each
                         # carries fresh base_seq/new_seq args so §5 replay
                         # dedup never swallows it
-                        spool.enqueue(
-                            manifest_envelope(
-                                mount.engine, mount.authority, identity.hash, peer_hash
+                        try:
+                            spool.enqueue(
+                                manifest_envelope(
+                                    mount.engine, mount.authority, identity.hash, peer_hash
+                                )
                             )
-                        )
+                        except KeyError:
+                            # a read-only mount (no provisioned write cap)
+                            # cannot send manifests; skipping keeps the
+                            # daemon alive — discovery for such mounts is
+                            # the writer's job
+                            print(
+                                f"rrcpd: {mount.share} is read-only; skipping proactive manifest",
+                                file=sys.stderr,
+                            )
                 next_scan = now + args.interval
             if transport.links:
                 transport.prune_dead_links()
@@ -651,6 +696,11 @@ def main(argv=None):
     parser.add_argument("--salt", required=True, help="namespace salt (hex)")
     parser.add_argument("--peer", help="peer transport destination hash (hex); enables one-hop sync")
     parser.add_argument("--rns-config", help="RNS config directory (default: standard location)")
+    parser.add_argument(
+        "--content-root",
+        help="content-sync store root (default: <spool>/content); "
+        "content-sync batches materialize here (profiles/content-sync.md §1)",
+    )
     parser.add_argument("--interval", type=int, default=30, help="scan interval seconds")
     parser.add_argument(
         "--no-stamps",

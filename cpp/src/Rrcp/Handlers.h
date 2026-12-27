@@ -25,6 +25,7 @@
 #include <map>
 
 #include "Auth.h"
+#include "Content.h"
 #include "Dispatcher.h"
 #include "Paper.h"
 #include "Spool.h"
@@ -49,13 +50,17 @@ namespace Rrcp {
 
 	// Build the allowlisted §6.2 handlers wired to reply-job enqueueing.
 	//
-	// *mounts* maps share name to ShareMount. *now* of -1 means wall clock.
+	// *mounts* maps share name to ShareMount. *contentStore* of nullptr
+	// leaves the profiles/content-sync.md §4.1 receiver unregistered (the
+	// dispatcher answers content-sync with unknown-cmd); *now* of -1 means
+	// wall clock.
 	std::map<std::string, Handler> buildHandlers(
 		const std::map<std::string, ShareMount>& mounts,
 		Spool& spool,
 		const std::string& identityHash,
 		uint32_t ttl = DEFAULT_TTL,
-		int64_t now = -1
+		int64_t now = -1,
+		ContentStore* contentStore = nullptr
 	);
 
 	// Build the §9 ``cmd=lxm`` sealed-paper delivery handler bound to

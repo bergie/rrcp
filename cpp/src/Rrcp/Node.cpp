@@ -170,7 +170,15 @@ namespace Rrcp {
 		_policy = std::unique_ptr<SharePolicy>(
 			new SharePolicy(ownerHash, options.salt, ownerEdPub)
 		);
-		_handlers = buildHandlers(_mounts, *_spool, bytesToHex(_identityHash), DEFAULT_TTL, options.now);
+		_contentStore = std::unique_ptr<ContentStore>(new ContentStore(
+			fs,
+			options.contentRoot.empty() ? joinPath(options.spoolRoot, "content") : options.contentRoot,
+			options.now
+		));
+		_handlers = buildHandlers(
+			_mounts, *_spool, bytesToHex(_identityHash), DEFAULT_TTL, options.now,
+			_contentStore.get()
+		);
 		_dispatcher = std::unique_ptr<Dispatcher>(
 			new Dispatcher(_spool.get(), _policy.get(), _handlers, options.now)
 		);
@@ -235,9 +243,15 @@ namespace Rrcp {
 				if (!mount.peer.empty()) {
 					// a periodic manifest keeps both sides discovering one-sided
 					// changes even without local edits; each carries fresh
-					// base_seq/new_seq args so §5 replay dedup never swallows it
-					_spool->enqueue(manifestEnvelope(*mount.engine, *mount.authority,
-						bytesToHex(_identityHash), mount.peer, DEFAULT_TTL, _options.now));
+					// base_seq/new_seq args so §5 replay dedup never swallows it.
+					// A read-only mount (no provisioned write cap) cannot mint
+					// the manifest's cap; skipping keeps the daemon alive —
+					// discovery for such mounts is the writer's job
+					try {
+						_spool->enqueue(manifestEnvelope(*mount.engine, *mount.authority,
+							bytesToHex(_identityHash), mount.peer, DEFAULT_TTL, _options.now));
+					} catch (const MissingCapError&) {
+					}
 				}
 			}
 			_nextScan = now + _options.scanInterval;

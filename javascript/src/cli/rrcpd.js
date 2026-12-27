@@ -19,6 +19,7 @@ import { Reticulum, setLogLevel } from "@reticulum/core";
 import { FileStorageAdapter, useNodeStamper } from "@reticulum/node";
 
 import {
+  MissingCapError,
   ownerHashFromPublicKey,
   ProvisionedCaps,
   parseCaps,
@@ -26,6 +27,7 @@ import {
   ShareAuthority,
   SharePolicy,
 } from "../auth.js";
+import { ContentStore } from "../content.js";
 import { Dispatcher } from "../dispatcher.js";
 import { nodeFs } from "../fs/node.js";
 import { policyFromSpool } from "../provisioning.js";
@@ -71,6 +73,7 @@ export async function main(argv = process.argv.slice(2)) {
       salt: { type: "string" },
       peer: { type: "string" },
       "rns-config": { type: "string" },
+      "content-root": { type: "string" },
       "max-file-bytes": { type: "number" },
       interval: { type: "number" },
       tcp: { type: "string", repeat: true },
@@ -197,11 +200,14 @@ async function runDaemon(options, parsed) {
     ownerPublicKey,
     identityHash: identity.identityHash,
   });
+  const contentRoot =
+    options["content-root"] ?? join(String(options.spool), "content");
+  const contentStore = new ContentStore(contentRoot);
   const handlers = buildHandlers(
     /** @type {Record<string, ShareMount>} */ (mounts),
     spool,
     identity.identityHash,
-    { policy, identity },
+    { policy, identity, contentStore },
   );
   const dispatcher = new Dispatcher(spool, policy, handlers);
   const transport = await Transport.create({
@@ -278,15 +284,25 @@ async function runDaemon(options, parsed) {
         if (peerHash) {
           // a periodic manifest keeps both sides discovering one-sided
           // changes even without local edits; each carries fresh
-          // base_seq/new_seq args so §5 replay dedup never swallows it
-          await spool.enqueue(
-            await manifestEnvelope(
-              mount.engine,
-              mount.authority,
-              identity.identityHash,
-              peerHash,
-            ),
-          );
+          // base_seq/new_seq args so §5 replay dedup never swallows it.
+          // A read-only mount (no provisioned write cap) cannot mint the
+          // manifest's cap; skipping keeps the daemon alive — discovery
+          // for such mounts is the writer's job
+          try {
+            await spool.enqueue(
+              await manifestEnvelope(
+                mount.engine,
+                mount.authority,
+                identity.identityHash,
+                peerHash,
+              ),
+            );
+          } catch (error) {
+            if (!(error instanceof MissingCapError)) throw error;
+            process.stderr.write(
+              `rrcpd: ${mount.share} is read-only; skipping proactive manifest\n`,
+            );
+          }
         }
       }
       nextScan = now + Number(options.interval) * 1000;

@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Content-sync receiver (`profiles/content-sync.md` §4.1) in all three implementations. The canonical `python/rrcp/content.py` parses the `#!`-delimited batch streams (slot/event/item/article blocks with per-block sha256 verification, plus the trailing `refs=` manifest) and `ContentStore` applies them into a client-side content store under `--content-root` (default `<spool>/content`), mirroring the gateway's §1 layout: `slots/` (replace, newer-rev-wins), `events/` (ttl, one file per canonical event id), `items/<slot>/<cursor>.ndb` (append, dedup by the slot's monotonic cursor), `web/<url_hash>/` (the article pool, newer-rev-wins with `meta.ndb` + `body.md`), and `state/` (cursors, the refs.tsv reconciliation input for client-side GC). Unknown block kinds are skipped for forward compatibility; truncated or hash-mismatched blocks reject the whole batch; malformed records (missing `rev=`, bad slot/event id, malformed url_hash) are dropped alone per the Dacar §11.2.4 batch precedent and counted as `invalid`, separately from `stale` (an older revision/cursor). The daemon wires the handler when a content root is configured, and the authorization mapping (`authorization_target` / `authorizationTarget`) maps `content-sync` to the sender's `write` on `rrcp:content:<collection>` and `content-pull` to `read`, deriving the collection from the slot naming convention (`feed-*` → `feeds`, `weather`/`tides-*` → `weather`, else the `collection=` arg). Ports: `javascript/src/content.js` over the injectable FS adapter (browser-portable, same parser/store semantics) with the `rrcpd` `--content-root` flag and `contentCollection`/`content-sync` mapping in `src/auth.js`; C++ `Rrcp::Content` over the FileSystem seam (embedded-tier ready) with the `NodeOptions.contentRoot` option, the `contentCollection`/`authorizationTarget` mapping in `Auth`, and the handler registered by `buildHandlers` when a store is wired. Suites: Python `test_content_sync.py` (15 tests), JavaScript `test/content.test.js` (14 tests), C++ `test_content` (15 tests) — parser framing, store semantics, invalid-vs-stale, the collection derivation, and the authorized dispatch path (`cap-denied` without the grant; a receiver without the handler still answers `unknown-cmd`, fail-closed).
+
+### Fixed
+
+- `rrcpd` skips a read-only mount's sync traffic instead of crashing: minting the proactive sync-manifest's `write` cap on a mount without a provisioned write token raised `KeyError` (Python) / an uncaught missing-cap error (JavaScript) in the scan loop and in the §6.2 `sync-manifest` reply path, killing the daemon on the first cycle. Both the handler reply and the proactive-manifest enqueue now catch the missing-cap failure (`MissingCapError` on the JS/C++ ports, the provisioned-token `KeyError` on Python) and skip the manifest with a logged notice — discovery for read-only mounts is the writer's job. A per-share write grant is no longer required for a node that only receives. Tested in the Python and JavaScript handler suites.
+
 ## [0.4.2] - 2026-12-26
 
 ### Fixed

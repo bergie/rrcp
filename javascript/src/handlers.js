@@ -9,7 +9,12 @@
 // to the *sender of the triggering job* (its envelope `src`), so they
 // work over any inbound link regardless of any configured peer.
 
-import { RELATION_READ, RELATION_WRITE, ShareAuthority } from "./auth.js";
+import {
+  MissingCapError,
+  RELATION_READ,
+  RELATION_WRITE,
+  ShareAuthority,
+} from "./auth.js";
 import { buildLxmHandler } from "./commands/lxm.js";
 import { parseCcs } from "./custody.js";
 import { Envelope } from "./envelope.js";
@@ -190,17 +195,41 @@ export function buildHandlers(mounts, spool, identityHash, options = {}) {
       }
       if (!args.no_ack) {
         // answer with our own manifest so the sender discovers local-only
-        // edits; flagged no_ack=1 so the exchange terminates
-        const reply = await manifestEnvelope(
-          engine,
-          mount.authority,
-          identityHash,
-          replyTo,
-        );
-        reply.fields.args += " no_ack=1";
-        await spool.enqueue(reply);
+        // edits; flagged no_ack=1 so the exchange terminates. A read-only
+        // mount cannot mint the reply's write cap: skip the reply (the
+        // pull/delta answers above already went out).
+        try {
+          const reply = await manifestEnvelope(
+            engine,
+            mount.authority,
+            identityHash,
+            replyTo,
+          );
+          reply.fields.args += " no_ack=1";
+          await spool.enqueue(reply);
+        } catch (error) {
+          if (!(error instanceof MissingCapError)) throw error;
+        }
       }
     },
+
+    /**
+     * Apply a content-sync batch into the local content store
+     * (profiles/content-sync.md §4.1); the §5 authorization has already
+     * verified the sender's write grant on the collection object.
+     *
+     * @param {any} envelope
+     */
+    "content-sync": options.contentStore
+      ? async (envelope) => {
+          const stats = await options.contentStore.applyBatch(envelope.payload);
+          process.stderr.write(
+            `rrcpd: content-sync ${stats.slots} slots, ${stats.items} items,` +
+              ` ${stats.articles} articles, ${stats.stale} stale,` +
+              ` ${stats.invalid} invalid\n`,
+          );
+        }
+      : undefined,
 
     /**
      * @param {any} envelope

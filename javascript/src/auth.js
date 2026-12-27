@@ -64,6 +64,12 @@ export const INFRASTRUCTURE_COMMANDS = new Set(["rrcp-ccs", "rrcp-report"]);
  */
 export function authorizationTarget(cmd, args) {
   if (INFRASTRUCTURE_COMMANDS.has(cmd)) return null;
+  if (cmd === "content-sync") {
+    return [`rrcp:content:${contentCollection(args)}`, RELATION_WRITE];
+  }
+  if (cmd === "content-pull") {
+    return [`rrcp:content:${contentCollection(args)}`, RELATION_READ];
+  }
   const relation = RELATION_BY_CMD[cmd];
   if (relation !== undefined) {
     const share = args?.share;
@@ -72,6 +78,27 @@ export function authorizationTarget(cmd, args) {
   }
   return [`${CMD_OBJECT_PREFIX}:${cmd}`, RELATION_EXECUTE];
 }
+
+/**
+ * The content collection a content-* command's arguments name. The
+ * collection is not carried in the envelope args (§4.1); it is derived
+ * from the slot naming convention, with an explicit `collection=` arg
+ * as the override — `feed-*` slots map to `feeds`, `weather` and
+ * `tides-*` slots to `weather`, anything else to the `collection=` arg
+ * or `feeds`. Mirrors python/rrcp/auth.py `content_collection`.
+ *
+ * @param {Record<string, string>|null|undefined} args
+ * @returns {string}
+ */
+export function contentCollection(args) {
+  const slot = args?.slot ?? "";
+  if (slot.startsWith("feed-")) return "feeds";
+  if (slot === "weather" || slot.startsWith("tides-")) return "weather";
+  return args?.collection ?? "feeds";
+}
+
+/** A mount lacks the provisioned cap token a mint asked for. */
+export class MissingCapError extends Error {}
 
 /** A job's `cap` token is missing, malformed, or does not authorize it. */
 export class AuthorizationError extends Error {}
@@ -592,7 +619,9 @@ export class ProvisionedCaps {
   /** @param {string} relation @returns {string} */
   _grant(relation) {
     const token = this._tokens[relation];
-    if (!token) throw new Error(`no provisioned ${relation} cap for this node`);
+    if (!token) {
+      throw new MissingCapError(`no provisioned ${relation} cap for this node`);
+    }
     return token;
   }
 }

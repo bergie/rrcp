@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "Auth.h"
+#include "Content.h"
 #include "Dispatcher.h"
 #include "Handlers.h"
 #include "Spool.h"
@@ -99,6 +100,11 @@ namespace Rrcp {
 		// require a single mounted share, as in the reference daemons
 		std::vector<std::string> caps;
 
+		// Content-sync receiver root (profiles/content-sync.md §1). Empty
+		// means ``<spoolRoot>/content`` — the receiver is wired by default,
+		// matching the reference daemons; set it to override the location.
+		std::string contentRoot;
+
 		std::string maxGrade = "z";
 		int64_t maxBytes = -1;
 
@@ -157,6 +163,7 @@ namespace Rrcp {
 			std::map<std::string, ShareMount> _mounts;
 			std::unique_ptr<SharePolicy> _policy;
 			std::map<std::string, Handler> _handlers;
+			std::unique_ptr<ContentStore> _contentStore;
 			std::unique_ptr<Dispatcher> _dispatcher;
 			std::unique_ptr<Transport> _transport;
 

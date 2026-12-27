@@ -105,17 +105,43 @@ def required_relation(cmd):
     return _RELATION_BY_CMD.get(cmd)
 
 
+def content_collection(args):
+    """The content collection a content-* command's arguments name.
+
+    The collection is not carried in the envelope args (§4.1); it is
+    derived from the slot naming convention, with an explicit
+    ``collection=`` arg as the override:
+
+    * ``feed-*`` slots -> ``feeds``
+    * ``weather`` and ``tides-*`` slots -> ``weather``
+    * anything else -> the ``collection=`` arg or ``feeds``
+    """
+    slot = (args or {}).get("slot", "")
+    if slot.startswith("feed-"):
+        return "feeds"
+    if slot == "weather" or slot.startswith("tides-"):
+        return "weather"
+    return (args or {}).get("collection", "feeds")
+
+
 def authorization_target(cmd, args):
     """Return ``(object_id, relation)`` *cmd* must be authorized for.
 
     Sync verbs authorize against ``rrcp:sync:<share>`` with the relation
-    the verb needs; every other user command authorizes against
-    ``rrcp:cmd:<cmd>`` with ``execute``; infrastructure records (custody
-    signals, disposition reports) need no grant. Raises ValueError when a
-    sync verb carries no ``share`` arg.
+    the verb needs; content-sync authorizes the sender's ``write`` on
+    ``rrcp:content:<collection>`` (profiles/content-sync.md §6: only the
+    gateway holds write) and content-pull the recipient's ``read``;
+    every other user command authorizes against ``rrcp:cmd:<cmd>`` with
+    ``execute``; infrastructure records (custody signals, disposition
+    reports) need no grant. Raises ValueError when a sync verb carries
+    no ``share`` arg.
     """
     if cmd in INFRASTRUCTURE_COMMANDS:
         return None
+    if cmd == "content-sync":
+        return f"rrcp:content:{content_collection(args)}", RELATION_WRITE
+    if cmd == "content-pull":
+        return f"rrcp:content:{content_collection(args)}", RELATION_READ
     relation = _RELATION_BY_CMD.get(cmd)
     if relation is not None:
         share = (args or {}).get("share")

@@ -100,9 +100,29 @@ namespace Rrcp {
 		Spool& spool,
 		const std::string& identityHash,
 		uint32_t ttl,
-		int64_t now
+		int64_t now,
+		ContentStore* contentStore
 	) {
 		std::map<std::string, Handler> handlers;
+
+		if (contentStore != nullptr) {
+			handlers["content-sync"] = [contentStore](
+				const Envelope& envelope,
+				const std::map<std::string, std::string>&,
+				HandlerContext&
+			) {
+				// Apply a content-sync batch into the local content store
+				// (profiles/content-sync.md §4.1); the §5 authorization
+				// has already verified the sender's write grant on the
+				// collection object.
+				ContentStore::Stats stats = contentStore->applyBatch(envelope.payload);
+				std::fprintf(
+					stderr,
+					"rrcpd: content-sync %d slots, %d items, %d articles, %d stale, %d invalid\n",
+					stats.slots, stats.items, stats.articles, stats.stale, stats.invalid
+				);
+			};
+		}
 
 		handlers["sync-manifest"] = [&mounts, &spool, identityHash, ttl, now](
 			const Envelope& envelope,
@@ -129,12 +149,17 @@ namespace Rrcp {
 			if (noAck == args.end() || noAck->second.empty()) {
 				// answer with our own manifest so the sender discovers
 				// local-only edits; flagged no_ack=1 so the exchange
-				// terminates
-				Envelope reply = manifestEnvelope(
-					*mount.engine, *mount.authority, identityHash, replyTo, ttl, now
-				);
-				reply.fields["args"] += " no_ack=1";
-				spool.enqueue(reply);
+				// terminates. A read-only mount cannot mint the reply's
+				// write cap: skip the reply (the pull/delta answers above
+				// already went out).
+				try {
+					Envelope reply = manifestEnvelope(
+						*mount.engine, *mount.authority, identityHash, replyTo, ttl, now
+					);
+					reply.fields["args"] += " no_ack=1";
+					spool.enqueue(reply);
+				} catch (const MissingCapError&) {
+				}
 			}
 		};
 

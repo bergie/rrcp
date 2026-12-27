@@ -50,6 +50,11 @@ namespace Rrcp {
 	// node must hold an ``execute`` grant on ``rrcp:cmd:<cmd>`` to invoke it.
 	constexpr const char* CMD_OBJECT_PREFIX = "rrcp:cmd";
 
+	// Prefix of the Dacar object label for content-sync collections
+	// (profiles/content-sync.md §6): the gateway holds ``write``, clients
+	// ``read``.
+	constexpr const char* CONTENT_OBJECT_PREFIX = "rrcp:content";
+
 	// Relation for pulling files from a share (§6.2 sync-pull).
 	constexpr const char* RELATION_READ = "read";
 
@@ -66,6 +71,14 @@ namespace Rrcp {
 	// Return the share relation *cmd* requires, or nullptr if not
 	// share-scoped (§5 scope examples).
 	const char* requiredRelation(const std::string& cmd);
+
+	// The content collection a content-* command's arguments name (§4.1):
+	// not carried in the envelope args — derived from the slot naming
+	// convention, with an explicit ``collection=`` arg as the override.
+	// ``feed-*`` slots map to ``feeds``, ``weather`` and ``tides-*`` slots
+	// to ``weather``, anything else to the ``collection=`` arg or
+	// ``feeds``. Mirrors python/rrcp/auth.py content_collection.
+	std::string contentCollection(const std::map<std::string, std::string>& args);
 
 	// The Dacar object label for *share* (e.g. ``rrcp:sync:notes``).
 	std::string shareObject(const std::string& share);
@@ -88,10 +101,22 @@ namespace Rrcp {
 		std::string relation;
 	};
 
+	/*
+	A mount lacks the provisioned cap token a mint asked for — the
+	Python KeyError("no provisioned …") and the JavaScript MissingCapError.
+	*/
+	class MissingCapError : public Error {
+		public:
+			explicit MissingCapError(const std::string& message) : Error(message) {}
+	};
+
 	// Return what *cmd* must be authorized for (§5). Sync verbs authorize
-	// against ``rrcp:sync:<share>`` with the relation the verb needs; every
-	// other user command authorizes against ``rrcp:cmd:<cmd>`` with
-	// ``execute``; infrastructure records need no grant.
+	// against ``rrcp:sync:<share>`` with the relation the verb needs;
+	// content-sync authorizes the sender's ``write`` on
+	// ``rrcp:content:<collection>`` (only the gateway holds write) and
+	// content-pull the recipient's ``read``; every other user command
+	// authorizes against ``rrcp:cmd:<cmd>`` with ``execute``;
+	// infrastructure records need no grant.
 	AuthRequirement authorizationTarget(
 		const std::string& cmd,
 		const std::map<std::string, std::string>& args,
