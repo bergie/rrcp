@@ -39,6 +39,12 @@ EXEC_PATH = "/rrcp/exec"
 #: Jobs up to this size go over link.request() (§4.1).
 SMALL_JOB_BYTES = 380
 
+#: The per-drain-pass budget on grade-A jobs: once this many priority
+#: sends succeed in one pass, the rest wait for the next pass so grade-G
+#: bulk (deltas, content-sync batches) always gets drain time. Flash (0)
+#: is exempt — safety traffic is never budgeted.
+A_GRADE_BUDGET = 32
+
 #: Default retransmit timeout for custody jobs awaiting CCS acceptance
 #: (§4.2, configurable via the ``custody_retry`` option).
 CUSTODY_RETRY_SECONDS = 300
@@ -311,10 +317,18 @@ class Transport:
                     )
                 )
         sent = []
+        a_sent = 0
         for envelope, path in self.spool.jobs("tx"):
             if remote_hash is not None and envelope.fields["dst"] != remote_hash.hex():
                 continue
             if not is_eligible(envelope.grade, self.max_grade):
+                continue
+            # Drain fairness: priority-then-FIFO order lets a steady stream
+            # of grade-A traffic (periodic manifests) starve grade-G bulk
+            # (deltas, batches) indefinitely — the bootstrap backlog sat
+            # behind ~1500 manifests once. Flash (0) is never budgeted;
+            # grade-A is capped per drain pass so the pass reaches grade G.
+            if envelope.grade == "A" and a_sent >= A_GRADE_BUDGET:
                 continue
             with open(path, "rb") as handle:
                 data = handle.read()
@@ -327,6 +341,8 @@ class Transport:
                 # the synchronous request ack is itself the acceptance
                 # (§4.1); no custody copy needed regardless of flags
                 os.remove(path)
+                if envelope.grade == "A":
+                    a_sent += 1
             else:
                 if not self._send_resource(link, data, timeout):
                     continue

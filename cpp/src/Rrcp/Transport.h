@@ -60,9 +60,26 @@ namespace Rrcp {
 	// Jobs up to this size go over link.request() (§4.1).
 	constexpr size_t SMALL_JOB_BYTES = 380;
 
+	// The per-drain-pass budget on grade-A jobs (drain fairness): once
+	// this many priority sends succeed in one pass, the rest wait for the
+	// next pass so grade-G bulk (deltas, content-sync batches) always
+	// gets drain time. Flash (0) is exempt — safety traffic is never
+	// budgeted. See drainBudgetAllows.
+	constexpr uint32_t A_GRADE_BUDGET = 32;
+
 	// Default retransmit timeout for custody jobs awaiting CCS acceptance
 	// (§4.2, configurable via the ``custody_retry`` option).
 	constexpr uint32_t CUSTODY_RETRY_SECONDS = 300;
+
+	// The drain-fairness send decision (profiles/file-sync §5 grade
+	// starvation): priority-then-FIFO spool order lets a steady stream of
+	// grade-A traffic (periodic manifests) starve grade-G bulk
+	// indefinitely, so grade-A is capped at A_GRADE_BUDGET sends per pass
+	// — a budgeted job waits for the next pass, and every pass reaches
+	// grade G. Flash (0) is never budgeted: safety traffic is exempt.
+	// Pure so the embedded tier can unit-test the policy without a live
+	// RNS link; drainLocked applies it per job.
+	bool drainBudgetAllows(const std::string& grade, uint32_t aSent);
 
 	// One RNS destination driving a spool (§4.1 primary CLA).
 	//

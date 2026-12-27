@@ -358,6 +358,7 @@ namespace Rrcp {
 				}
 			}
 			std::vector<std::string> sent;
+			uint32_t aSent = 0;
 			for (const auto& job : _spool->jobs("tx")) {
 				const Envelope& envelope = job.first;
 				const std::string& path = job.second;
@@ -365,6 +366,11 @@ namespace Rrcp {
 					continue;
 				}
 				if (!isGradeEligible(envelope.grade(), _maxGrade)) {
+					continue;
+				}
+				// Drain fairness: grade-A is capped per pass (see
+				// drainBudgetAllows) so the pass reaches grade G.
+				if (!drainBudgetAllows(envelope.grade(), aSent)) {
 					continue;
 				}
 				RNS::Bytes data = toRns(_spool->fs()->readFile(path));
@@ -375,6 +381,9 @@ namespace Rrcp {
 					RNS::Bytes ack = requestExec(link, data, timeout);
 					if (!ack || !startsWith(ack, "accepted:")) {
 						continue;
+					}
+					if (envelope.grade() == "A") {
+						aSent += 1;
 					}
 					// the synchronous request ack is itself the acceptance
 					// (§4.1); no custody copy needed regardless of flags
@@ -422,6 +431,10 @@ namespace Rrcp {
 
 	uint32_t Transport::timeNow() const {
 		return _now >= 0 ? uint32_t(_now) : uint32_t(RNS::Utilities::OS::time());
+	}
+
+	bool drainBudgetAllows(const std::string& grade, uint32_t aSent) {
+		return grade != "A" || aSent < A_GRADE_BUDGET;
 	}
 
 }

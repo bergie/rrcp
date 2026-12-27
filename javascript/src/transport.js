@@ -29,6 +29,14 @@ export const EXEC_PATH = "/rrcp/exec";
 export const SMALL_JOB_BYTES = 380;
 
 /**
+ * The per-drain-pass budget on grade-A jobs: once this many priority
+ * sends succeed in one pass, the rest wait for the next pass so grade-G
+ * bulk (deltas, content-sync batches) always gets drain time. Flash (0)
+ * is exempt — safety traffic is never budgeted.
+ */
+export const A_GRADE_BUDGET = 32;
+
+/**
  * Default retransmit timeout for custody jobs awaiting CCS acceptance
  * (§4.2, configurable via the `custodyRetry` option).
  */
@@ -390,12 +398,18 @@ export class Transport {
     const remoteHash = await _remoteDestinationHash(link);
     /** @type {string[]} */
     const sent = [];
+    let aSent = 0;
     for (const { envelope, path } of await this.spool.jobs("tx")) {
       // destination-aware routing: a node with several links (sync peer +
       // gateway) offers each job only to the link it is addressed to
       if (remoteHash && envelope.fields.dst !== bytesToHex(remoteHash))
         continue;
       if (!isEligible(envelope.grade, this.maxGrade)) continue;
+      // Drain fairness: priority-then-FIFO order lets a steady stream of
+      // grade-A traffic (periodic manifests) starve grade-G bulk (deltas,
+      // batches) indefinitely. Flash (0) is never budgeted; grade-A is
+      // capped per drain pass so the pass reaches grade G.
+      if (envelope.grade === "A" && aSent >= A_GRADE_BUDGET) continue;
       let data;
       try {
         data = await this.spool.fs.readFile(path);
@@ -408,6 +422,7 @@ export class Transport {
       if (data.length <= SMALL_JOB_BYTES) {
         const delivered = await this._requestExec(link, data, timeoutMs);
         if (!delivered) continue;
+        if (envelope.grade === "A") aSent += 1;
         // the synchronous request ack is itself the acceptance (§4.1);
         // no custody copy needed regardless of flags
       } else {
