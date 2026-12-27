@@ -98,7 +98,8 @@ class RecentlyDialledTests(unittest.TestCase):
         # a peer that has not announced yet must be retried on the next
         # cycle, not throttled by the pending-dial window
         transport = bare_transport()
-        with mock.patch.object(RNS.Identity, "recall", return_value=None):
+        with mock.patch.object(RNS.Identity, "recall", return_value=None), \
+             mock.patch.object(RNS.Transport, "request_path"):
             with self.assertRaises(ConnectionError):
                 transport.connect(PEER_A_DEST)
         self.assertNotIn(PEER_A_DEST, transport.dial_attempts)
@@ -107,3 +108,21 @@ class RecentlyDialledTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConnectPathRequestTests(unittest.TestCase):
+    """Behind a transport hop, peer announces never propagate to leaf
+    clients (boundary-mode uplinks); a recall failure must ask the
+    network for a path instead of erroring until an announce that never
+    comes."""
+
+    def test_recall_failure_requests_path(self):
+        transport = bare_transport()
+        with mock.patch.object(RNS.Identity, "recall", return_value=None) as recall, \
+             mock.patch.object(RNS.Transport, "request_path") as request_path:
+            with self.assertRaises(ConnectionError):
+                transport.connect(PEER_A_DEST)
+        recall.assert_called_once_with(PEER_A_DEST)
+        request_path.assert_called_once_with(PEER_A_DEST)
+        # a failed recall is not a dial: no throttle recorded
+        self.assertNotIn(PEER_A_DEST, transport.dial_attempts)

@@ -96,3 +96,30 @@ test("recentlyDialled honors a custom window", () => {
   assert.equal(transport.recentlyDialled(PEER_A_DEST, 3000), true);
   assert.equal(transport.recentlyDialled(PEER_A_DEST, 1000), false);
 });
+
+// -- path request on recall failure (boundary-mode uplinks) ------------------
+
+// Behind a transport hop, peer announces never propagate to leaf
+// clients; a recall failure must ask the network for a path instead of
+// erroring until an announce that never comes.
+
+test("connect requests a path when the recall fails, without recording a dial", async () => {
+  const requestPathCalls = [];
+  const transport = bareTransport();
+  transport.rns = {
+    transport: {
+      recallIdentity: async () => null,
+      requestPath: async (hash) => {
+        requestPathCalls.push(hash);
+      },
+    },
+  };
+  await assert.rejects(
+    () => transport.connect(PEER_A_DEST),
+    /no announced identity known for .* \(path requested\)/,
+  );
+  assert.equal(requestPathCalls.length, 1);
+  assert.deepEqual(requestPathCalls[0], PEER_A_DEST);
+  // a failed recall is not a dial: no throttle recorded
+  assert.equal(transport.dialAttempts.size, 0);
+});

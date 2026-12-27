@@ -188,8 +188,14 @@ export class Transport {
       (await this.rns.transport.recallIdentity(peerIdentityHash)) ??
       (await this.rns.transport.recallIdentity(peerIdentityHash, true));
     if (!remoteIdentity) {
+      // Behind a transport hop (boundary-mode uplinks) peer announces do
+      // not propagate to leaf clients — but path requests do, and the
+      // path response carries the announce data. Ask the network instead
+      // of waiting for an announce that never comes; the next cycle's
+      // recall then succeeds.
+      await this.rns.transport.requestPath?.(peerIdentityHash).catch(() => {});
       throw new Error(
-        `no announced identity known for ${bytesToHex(peerIdentityHash)}`,
+        `no announced identity known for ${bytesToHex(peerIdentityHash)} (path requested)`,
       );
     }
     // recorded only after the recall succeeds: a recall failure (the

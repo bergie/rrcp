@@ -138,8 +138,16 @@ class Transport:
         """
         remote_identity = RNS.Identity.recall(bytes(destination_hash))
         if remote_identity is None:
+            # Behind a transport hop (boundary-mode uplinks) peer announces
+            # do not propagate to leaf clients — but path requests do, and
+            # the path response carries the announce data. Ask the network
+            # instead of waiting for an announce that never comes; the
+            # next cycle's recall then succeeds.
+            RNS.Transport.request_path(bytes(destination_hash))
             raise ConnectionError(
-                "no announced identity known for " + bytes(destination_hash).hex()
+                "no announced identity known for "
+                + bytes(destination_hash).hex()
+                + " (path requested)"
             )
         # recorded only after the recall succeeds: a recall failure (the
         # peer has not announced yet) is transient and retries on the next

@@ -130,7 +130,15 @@ namespace Rrcp {
 	RNS::Link Transport::connect(const RNS::Bytes& destinationHash, double timeout) {
 		RNS::Identity remote = RNS::Identity::recall(destinationHash);
 		if (!remote) {
-			throw Error("no announced identity known for " + destinationHash.toHex());
+			// Behind a transport hop (boundary-mode uplinks) peer announces
+			// do not propagate to leaf clients — but path requests do, and
+			// the path response carries the announce data. Ask the network
+			// instead of waiting for an announce that never comes; the
+			// next cycle's recall then succeeds.
+			RNS::Transport::request_path(destinationHash);
+			throw Error(
+				"no announced identity known for " + destinationHash.toHex() + " (path requested)"
+			);
 		}
 		RNS::Destination destination(
 			remote,
