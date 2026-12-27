@@ -25,6 +25,7 @@ import {
   Tuple,
   verifyOperation,
 } from "@reticulum/dacar";
+import { kindCollection } from "./content.js";
 import { sha256Hex } from "./sha256.js";
 
 /** Prefix of the Dacar object label for remote-execution commands. */
@@ -70,6 +71,9 @@ export function authorizationTarget(cmd, args) {
   if (cmd === "content-pull") {
     return [`rrcp:content:${contentCollection(args)}`, RELATION_READ];
   }
+  if (cmd === "content-fetch") {
+    return [`rrcp:content:${contentCollection(args)}`, RELATION_EXECUTE];
+  }
   const relation = RELATION_BY_CMD[cmd];
   if (relation !== undefined) {
     const share = args?.share;
@@ -80,21 +84,21 @@ export function authorizationTarget(cmd, args) {
 }
 
 /**
- * The content collection a content-* command's arguments name. The
- * collection is not carried in the envelope args (§4.1); it is derived
- * from the slot naming convention, with an explicit `collection=` arg
- * as the override — `feed-*` slots map to `feeds`, `weather` and
- * `tides-*` slots to `weather`, anything else to the `collection=` arg
- * or `feeds`. Mirrors python/rrcp/auth.py `content_collection`.
+ * The content collection a content-* command's arguments name. An
+ * explicit `collection=` arg wins, then the slot naming convention,
+ * then a content-fetch `kind` mapping, else `feeds`. Mirrors
+ * python/rrcp/auth.py `content_collection`.
  *
  * @param {Record<string, string>|null|undefined} args
  * @returns {string}
  */
 export function contentCollection(args) {
-  const slot = args?.slot ?? "";
+  const resolved = args ?? {};
+  if (resolved.collection) return resolved.collection;
+  const slot = resolved.slot ?? "";
   if (slot.startsWith("feed-")) return "feeds";
   if (slot === "weather" || slot.startsWith("tides-")) return "weather";
-  return args?.collection ?? "feeds";
+  return kindCollection(resolved.kind) ?? "feeds";
 }
 
 /** A mount lacks the provisioned cap token a mint asked for. */

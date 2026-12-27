@@ -298,3 +298,185 @@ class ReadOnlyMountTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CollectionDerivationTests(unittest.TestCase):
+    """The collection derivation precedence shared by every content-*
+    command: explicit collection= arg, then the slot naming convention,
+    then the content-fetch kind mapping, else feeds."""
+
+    def test_precedence(self):
+        from rrcp.auth import content_collection
+
+        cases = [
+            ({"slot": "feed-x", "collection": "weather"}, "weather"),
+            ({"slot": "feed-x"}, "feeds"),
+            ({"slot": "weather"}, "weather"),
+            ({"slot": "tides-morning"}, "weather"),
+            ({"kind": "article"}, "feeds"),
+            ({"kind": "image"}, "feeds"),
+            ({"kind": "book"}, "books"),
+            ({"kind": "book", "collection": "ebooks"}, "ebooks"),
+            ({}, "feeds"),
+            (None, "feeds"),
+        ]
+        for args, expected in cases:
+            self.assertEqual(content_collection(args), expected, msg=str(args))
+
+    def test_content_fetch_authorizes_execute_on_kind_collection(self):
+        from rrcp.auth import RELATION_EXECUTE, authorization_target
+
+        object_id, relation = authorization_target(
+            "content-fetch", {"url": "https://example.com/x", "kind": "book"}
+        )
+        self.assertEqual(object_id, "rrcp:content:books")
+        self.assertEqual(relation, RELATION_EXECUTE)
+
+
+class SsrfGuardTests(unittest.TestCase):
+    """The §6 SSRF guard, receiver-side mandatory for content-fetch."""
+
+    def test_public_http_allowed(self):
+        from rrcp.content import ssrf_check_url
+
+        ssrf_check_url("https://example.com/marine/yanmar-cooling", resolve=lambda h: {"93.184.216.34"})
+
+    def test_refused_schemes_and_ranges(self):
+        from rrcp.content import ssrf_check_url
+
+        cases = [
+            ("http://127.0.0.1/x", {"127.0.0.1"}),
+            ("http://169.254.169.254/meta", {"169.254.169.254"}),  # cloud metadata
+            ("http://10.0.0.1/x", {"10.0.0.1"}),
+            ("http://192.168.2.140/x", {"192.168.2.140"}),
+            ("http://[::1]/x", {"::1"}),
+            ("http://[fc00::1]/x", {"fc00::1"}),
+            ("ftp://example.com/x", {"93.184.216.34"}),
+        ]
+        for url, resolved in cases:
+            with self.assertRaises(ValueError, msg=url):
+                ssrf_check_url(url, resolve=lambda h, r=resolved: r)
+
+    def test_missing_host_refused(self):
+        from rrcp.content import ssrf_check_url
+
+        with self.assertRaises(ValueError):
+            ssrf_check_url("not-a-url", resolve=lambda h: set())
+
+
+class FetchJobTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.inbox = os.path.join(self._tmp.name, "out", "fetch")
+
+    def test_job_file_format_and_sequence(self):
+        from rrcp.content import write_fetch_job
+
+        path = write_fetch_job(self.inbox, "https://example.com/a", "article")
+        name = os.path.basename(path)
+        self.assertRegex(name, r"^\d{8}\.msg$")
+        with open(path) as handle:
+            content = handle.read()
+        self.assertIn("schema: reader/fetch\n", content)
+        self.assertIn("url: https://example.com/a\n", content)
+        self.assertIn("kind: article\n", content)
+        self.assertTrue(content.rstrip("\n").endswith("--end--"))
+        # the sequence increments
+        path2 = write_fetch_job(self.inbox, "https://example.com/b", "book")
+        self.assertTrue(os.path.basename(path2).startswith("00000002"))
+
+    def test_sequence_continues_from_existing(self):
+        from rrcp.content import write_fetch_job
+
+        os.makedirs(self.inbox)
+        with open(os.path.join(self.inbox, "00000041.msg"), "w") as handle:
+            handle.write("schema: reader/fetch\nid: x\n\nurl: https://old/\nkind: article\n--end--\n")
+        path = write_fetch_job(self.inbox, "https://example.com/new", "article")
+        self.assertTrue(os.path.basename(path).startswith("00000042"))
+
+
+class DispatcherContentFetchTests(unittest.TestCase):
+    """A content-fetch envelope with the execute cap lands a validated job
+    file in the configured inbox; url-unsafe URLs are refused."""
+
+    def setUp(self):
+        from rrcp import Dispatcher, ShareAuthority, SharePolicy, Spool
+        from rrcp.cli import build_handlers
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = self._tmp.name
+        self.owner = __import__("RNS").Identity()
+        self.peer = __import__("RNS").Identity()
+        self.salt = bytes(range(32))
+        spool = Spool(self.base + "/spool")
+        policy = SharePolicy(
+            self.owner.hash,
+            salt=self.salt,
+            owner_public_key=self.owner.get_public_key()[32:],
+        )
+        self.inbox = self.base + "/gateway-inbox"
+        handlers = build_handlers(
+            {}, spool, self.peer.hash, policy=policy, fetch_inbox=self.inbox
+        )
+        self.dispatcher = Dispatcher(spool, policy, handlers, now=1795679000)
+        self.spool = spool
+        self.authority = ShareAuthority("feeds", self.owner, salt=self.salt)
+
+    def _enqueue(self, cap, url="https://bergie.iki.fi/blog/some-post/", kind="article"):
+        self.spool.receive(
+            Envelope(
+                {
+                    "v": "1",
+                    "id": "cafebeef",
+                    "grade": "A",
+                    "src": self.peer.hash.hex(),
+                    "dst": self.peer.hash.hex(),
+                    "created": "1795679000",
+                    "ttl": "86400",
+                    "cmd": "content-fetch",
+                    "args": f"url={url} kind={kind}",
+                    "cap": cap,
+                },
+                b"",
+            ).serialize()
+        )
+
+    def test_fetch_with_execute_cap_writes_job(self):
+        cap = self.authority.mint_grant("rrcp:content:feeds", "execute", self.peer.hash)
+        self._enqueue(cap)
+        receipts = self.dispatcher.process_rx(sender_hash=self.peer.hash)
+        self.assertEqual(receipts[0].status, "delivered")
+        jobs = os.listdir(self.inbox)
+        self.assertEqual(len(jobs), 1)
+        with open(os.path.join(self.inbox, jobs[0])) as handle:
+            content = handle.read()
+        self.assertIn("url: https://bergie.iki.fi/blog/some-post/", content)
+        self.assertIn("kind: article", content)
+
+    def test_fetch_url_unsafe_rejected(self):
+        cap = self.authority.mint_grant("rrcp:content:feeds", "execute", self.peer.hash)
+        self._enqueue(cap, url="http://127.0.0.1:8080/admin")
+        receipts = self.dispatcher.process_rx(sender_hash=self.peer.hash)
+        self.assertEqual(receipts[0].status, "rejected")
+        self.assertIn("handler-error", receipts[0].reason)
+        self.assertFalse(os.path.exists(self.inbox))
+
+    def test_fetch_book_cap_on_other_collection_rejected(self):
+        # a book fetch mints against rrcp:content:books; a feeds cap
+        # does not authorize it (the kind→collection mapping at §5)
+        cap = self.authority.mint_grant("rrcp:content:feeds", "execute", self.peer.hash)
+        self._enqueue(cap, url="https://example.org/book.pdf", kind="book")
+        receipts = self.dispatcher.process_rx(sender_hash=self.peer.hash)
+        self.assertEqual(receipts[0].status, "rejected")
+        self.assertEqual(receipts[0].reason, "cap-denied")
+
+    def test_fetch_without_execute_cap_rejected(self):
+        cap = self.authority.mint_grant("rrcp:content:feeds", "read", self.peer.hash)
+        self._enqueue(cap)
+        receipts = self.dispatcher.process_rx(sender_hash=self.peer.hash)
+        self.assertEqual(receipts[0].status, "rejected")
+        self.assertEqual(receipts[0].reason, "cap-denied")
+        self.assertFalse(os.path.exists(self.inbox))
+

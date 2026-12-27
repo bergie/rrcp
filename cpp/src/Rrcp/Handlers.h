@@ -52,15 +52,17 @@ namespace Rrcp {
 	//
 	// *mounts* maps share name to ShareMount. *contentStore* of nullptr
 	// leaves the profiles/content-sync.md §4.1 receiver unregistered (the
-	// dispatcher answers content-sync with unknown-cmd); *now* of -1 means
-	// wall clock.
+	// dispatcher answers content-sync with unknown-cmd); an empty
+	// *fetchInbox* leaves the §4.3 content-fetch receiver unregistered the
+	// same way; *now* of -1 means wall clock.
 	std::map<std::string, Handler> buildHandlers(
 		const std::map<std::string, ShareMount>& mounts,
 		Spool& spool,
 		const std::string& identityHash,
 		uint32_t ttl = DEFAULT_TTL,
 		int64_t now = -1,
-		ContentStore* contentStore = nullptr
+		ContentStore* contentStore = nullptr,
+		const std::string& fetchInbox = ""
 	);
 
 	// Build the §9 ``cmd=lxm`` sealed-paper delivery handler bound to

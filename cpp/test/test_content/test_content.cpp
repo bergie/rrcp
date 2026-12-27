@@ -302,15 +302,24 @@ void test_refs_recorded(void) {
 // -- authorization mapping ------------------------------------------------------
 
 void test_content_collection_derivation(void) {
-	std::map<std::string, std::string> args = { { "slot", "feed-x" } };
+	// precedence: explicit collection= arg, then the slot naming
+	// convention, then the content-fetch kind mapping, else feeds
+	std::map<std::string, std::string> args = { { "slot", "feed-x" }, { "collection", "weather" } };
+	TEST_ASSERT_EQUAL_STRING("weather", Rrcp::contentCollection(args).c_str());
+	args = { { "slot", "feed-x" } };
 	TEST_ASSERT_EQUAL_STRING("feeds", Rrcp::contentCollection(args).c_str());
-	args["slot"] = "weather";
+	args = { { "slot", "weather" } };
 	TEST_ASSERT_EQUAL_STRING("weather", Rrcp::contentCollection(args).c_str());
-	args["slot"] = "tides-morning";
+	args = { { "slot", "tides-morning" } };
 	TEST_ASSERT_EQUAL_STRING("weather", Rrcp::contentCollection(args).c_str());
-	args["slot"] = "opendata";
-	args["collection"] = "opendata";
-	TEST_ASSERT_EQUAL_STRING("opendata", Rrcp::contentCollection(args).c_str());
+	args = { { "kind", "article" } };
+	TEST_ASSERT_EQUAL_STRING("feeds", Rrcp::contentCollection(args).c_str());
+	args = { { "kind", "image" } };
+	TEST_ASSERT_EQUAL_STRING("feeds", Rrcp::contentCollection(args).c_str());
+	args = { { "kind", "book" } };
+	TEST_ASSERT_EQUAL_STRING("books", Rrcp::contentCollection(args).c_str());
+	args = { { "kind", "book" }, { "collection", "ebooks" } };
+	TEST_ASSERT_EQUAL_STRING("ebooks", Rrcp::contentCollection(args).c_str());
 	std::map<std::string, std::string> empty;
 	TEST_ASSERT_EQUAL_STRING("feeds", Rrcp::contentCollection(empty).c_str());
 }
@@ -330,6 +339,173 @@ void test_authorization_target_mapping(void) {
 	(void)Rrcp::authorizationTarget("content-pull", args, target);
 	TEST_ASSERT_EQUAL_STRING("rrcp:content:weather", target.objectId.c_str());
 	TEST_ASSERT_EQUAL_STRING("read", target.relation.c_str());
+	args = { { "url", "https://example.com/x" }, { "kind", "book" } };
+	(void)Rrcp::authorizationTarget("content-fetch", args, target);
+	TEST_ASSERT_EQUAL_STRING("rrcp:content:books", target.objectId.c_str());
+	TEST_ASSERT_EQUAL_STRING("execute", target.relation.c_str());
+}
+
+// -- content-fetch (§4.3) -------------------------------------------------------
+
+void test_ssrf_guard_refused_and_allowed(void) {
+	Rrcp::UrlResolver publicHost =
+		[](const std::string&) { return std::vector<std::string>{ "93.184.216.34" }; };
+	Rrcp::ssrfCheckUrl("https://example.com/marine/yanmar-cooling", publicHost);
+	// allowed scheme: gemini rides the §6 allowlist too
+	Rrcp::ssrfCheckUrl("gemini://example.org/notes.gmi", publicHost);
+
+	const std::vector<std::pair<std::string, std::vector<std::string>>> refused = {
+		{ "http://127.0.0.1/x", { "127.0.0.1" } },
+		{ "http://169.254.169.254/meta", { "169.254.169.254" } },  // cloud metadata
+		{ "http://10.0.0.1/x", { "10.0.0.1" } },
+		{ "http://192.168.2.140/x", { "192.168.2.140" } },
+		{ "http://[::1]/x", { "::1" } },
+		{ "http://[fc00::1]/x", { "fc00::1" } },
+		{ "http://[::ffff:127.0.0.1]/x", { "::ffff:127.0.0.1" } },  // v4-mapped
+		{ "ftp://example.com/x", { "93.184.216.34" } },
+		{ "http://user:pw@example.com/x", { "93.184.216.34" } },  // credentials
+	};
+	for (const auto& entry : refused) {
+		try {
+			Rrcp::ssrfCheckUrl(entry.first, publicHost);
+			(void)RrcpTest::bytesOf(entry.first);
+			TEST_FAIL_MESSAGE(entry.first.c_str());
+		} catch (const Rrcp::Error& error) {
+			TEST_ASSERT_NOT_NULL(strstr(error.what(), "url-unsafe:"));
+		}
+	}
+	TEST_ASSERT_THROW_RRCP(Rrcp::ssrfCheckUrl("not-a-url", publicHost));
+}
+
+void test_refused_address_classification(void) {
+	const std::vector<std::string> refused = {
+		"127.0.0.1", "10.1.2.3", "172.16.0.9", "192.168.0.2", "169.254.169.254",
+		"224.0.0.1", "240.0.0.1", "255.255.255.255", "0.0.0.0",
+		"::1", "::", "fe80::1", "fc00::1", "fd00::5", "ff02::1", "::ffff:10.0.0.1",
+	};
+	for (const auto& address : refused) {
+		TEST_ASSERT_TRUE_MESSAGE(Rrcp::refusedAddress(address), address.c_str());
+	}
+	const std::vector<std::string> allowed = { "93.184.216.34", "8.8.8.8", "2606:4700::1111", "2001:db8::10" };
+	for (const auto& address : allowed) {
+		TEST_ASSERT_FALSE_MESSAGE(Rrcp::refusedAddress(address), address.c_str());
+	}
+}
+
+void test_fetch_job_file_format_and_sequence(void) {
+	tmp = std::unique_ptr<RrcpTest::TempDir>(new RrcpTest::TempDir());
+	const std::string inbox = Rrcp::joinPath(tmp->path(), "out/fetch");
+	const std::string path = Rrcp::writeFetchJob(&fs, inbox, "https://example.com/a", "article");
+	std::string name = path.substr(path.rfind('/') + 1);
+	TEST_ASSERT_EQUAL_UINT32(12, name.size());
+	TEST_ASSERT_EQUAL_STRING(".msg", name.substr(8).c_str());
+	const std::string content = readFileText(path);
+	TEST_ASSERT_NOT_NULL(strstr(content.c_str(), "schema: reader/fetch\n"));
+	TEST_ASSERT_NOT_NULL(strstr(content.c_str(), "url: https://example.com/a\n"));
+	TEST_ASSERT_NOT_NULL(strstr(content.c_str(), "kind: article\n"));
+	TEST_ASSERT_NOT_NULL(strstr(content.c_str(), "--end--"));
+	// the sequence increments
+	const std::string second = Rrcp::writeFetchJob(&fs, inbox, "https://example.com/b", "book");
+	TEST_ASSERT_TRUE(second.substr(second.rfind('/') + 1).rfind("00000002", 0) == 0);
+}
+
+void test_fetch_job_sequence_continues_from_existing(void) {
+	tmp = std::unique_ptr<RrcpTest::TempDir>(new RrcpTest::TempDir());
+	const std::string inbox = Rrcp::joinPath(tmp->path(), "out/fetch");
+	fs.mkdirs(inbox);
+	fs.writeFile(Rrcp::joinPath(inbox, "00000041.msg"), bytesOf("schema: reader/fetch\n"));
+	const std::string path = Rrcp::writeFetchJob(&fs, inbox, "https://example.com/new", "article");
+	TEST_ASSERT_TRUE(path.substr(path.rfind('/') + 1).rfind("00000042", 0) == 0);
+}
+
+void test_dispatch_content_fetch_with_execute_cap_writes_job(void) {
+	fixture = new Fixture();
+	std::map<std::string, std::string> fields;
+	fields["v"] = "1";
+	fields["id"] = "cafebeef";
+	fields["grade"] = "A";
+	fields["src"] = Rrcp::bytesToHex(fixture->peer());
+	fields["dst"] = Rrcp::bytesToHex(fixture->peer());
+	fields["created"] = "1795679000";
+	fields["ttl"] = "86400";
+	fields["cmd"] = "content-fetch";
+	fields["args"] = "url=https://bergie.iki.fi/blog/some-post/ kind=article";
+	fields["cap"] = fixture->authority->mintGrant("rrcp:content:feeds", Rrcp::RELATION_EXECUTE, fixture->peer());
+	Rrcp::Envelope envelope(fields, Rrcp::Bytes());
+	(void)fixture->spool->receive(envelope.serialize());
+	std::vector<Rrcp::Receipt> receipts = fixture->dispatch();
+	TEST_ASSERT_EQUAL_UINT32(1, receipts.size());
+	TEST_ASSERT_EQUAL_STRING("delivered", receipts[0].status.c_str());
+	const std::string inbox = Rrcp::joinPath(fixture->tmp->path(), "gateway-inbox");
+	TEST_ASSERT_EQUAL_UINT32(1, fs.listDir(inbox).size());
+	const std::string content = readFileText(Rrcp::joinPath(inbox, fs.listDir(inbox)[0]));
+	TEST_ASSERT_NOT_NULL(strstr(content.c_str(), "url: https://bergie.iki.fi/blog/some-post/"));
+	TEST_ASSERT_NOT_NULL(strstr(content.c_str(), "kind: article"));
+	delete fixture;
+	fixture = nullptr;
+}
+
+void test_dispatch_content_fetch_url_unsafe_rejected(void) {
+	fixture = new Fixture();
+	// the fixture builds its handlers WITHOUT a fetch inbox — a fetch
+	// inbox is a gateway-only wiring; build a second dispatcher with one
+	std::map<std::string, Rrcp::Handler> handlers = Rrcp::buildHandlers(
+		{}, *fixture->spool, textOf(peerBytes()), 604800, 1795679000,
+		fixture->contentStore.get(),
+		Rrcp::joinPath(fixture->tmp->path(), "gateway-inbox")
+	);
+	Rrcp::Dispatcher dispatcher(fixture->spool.get(), fixture->policy.get(), handlers, 1795679000);
+	std::map<std::string, std::string> fields;
+	fields["v"] = "1";
+	fields["id"] = "cafebef0";
+	fields["grade"] = "A";
+	fields["src"] = Rrcp::bytesToHex(fixture->peer());
+	fields["dst"] = Rrcp::bytesToHex(fixture->peer());
+	fields["created"] = "1795679000";
+	fields["ttl"] = "86400";
+	fields["cmd"] = "content-fetch";
+	fields["args"] = "url=http://127.0.0.1:8080/admin kind=article";
+	fields["cap"] = fixture->authority->mintGrant("rrcp:content:feeds", Rrcp::RELATION_EXECUTE, fixture->peer());
+	Rrcp::Envelope envelope(fields, Rrcp::Bytes());
+	(void)fixture->spool->receive(envelope.serialize());
+	std::vector<Rrcp::Receipt> receipts = dispatcher.processRx("-", 1795679000, fixture->peer());
+	TEST_ASSERT_EQUAL_UINT32(1, receipts.size());
+	TEST_ASSERT_EQUAL_STRING("rejected", receipts[0].status.c_str());
+	TEST_ASSERT_NOT_NULL(strstr(receipts[0].reason.c_str(), "handler-error"));
+	TEST_ASSERT_FALSE(pathExists(Rrcp::joinPath(fixture->tmp->path(), "gateway-inbox")));
+	delete fixture;
+	fixture = nullptr;
+}
+
+void test_dispatch_content_fetch_wrong_collection_cap_denied(void) {
+	// a book fetch mints against rrcp:content:books; a feeds cap does
+	// not authorize it (the kind→collection mapping at §5)
+	fixture = new Fixture();
+	std::map<std::string, Rrcp::Handler> handlers = Rrcp::buildHandlers(
+		{}, *fixture->spool, textOf(peerBytes()), 604800, 1795679000,
+		fixture->contentStore.get(),
+		Rrcp::joinPath(fixture->tmp->path(), "gateway-inbox")
+	);
+	Rrcp::Dispatcher dispatcher(fixture->spool.get(), fixture->policy.get(), handlers, 1795679000);
+	std::map<std::string, std::string> fields;
+	fields["v"] = "1";
+	fields["id"] = "cafebef1";
+	fields["grade"] = "A";
+	fields["src"] = Rrcp::bytesToHex(fixture->peer());
+	fields["dst"] = Rrcp::bytesToHex(fixture->peer());
+	fields["created"] = "1795679000";
+	fields["ttl"] = "86400";
+	fields["cmd"] = "content-fetch";
+	fields["args"] = "url=https://example.org/book.pdf kind=book";
+	fields["cap"] = fixture->authority->mintGrant("rrcp:content:feeds", Rrcp::RELATION_EXECUTE, fixture->peer());
+	Rrcp::Envelope envelope(fields, Rrcp::Bytes());
+	(void)fixture->spool->receive(envelope.serialize());
+	std::vector<Rrcp::Receipt> receipts = dispatcher.processRx("-", 1795679000, fixture->peer());
+	TEST_ASSERT_EQUAL_UINT32(1, receipts.size());
+	TEST_ASSERT_EQUAL_STRING("rejected", receipts[0].status.c_str());
+	TEST_ASSERT_EQUAL_STRING("cap-denied", receipts[0].reason.c_str());
+	delete fixture;
+	fixture = nullptr;
 }
 
 // -- authorized dispatch --------------------------------------------------------
@@ -403,6 +579,13 @@ int main(void) {
 	RUN_TEST(test_refs_recorded);
 	RUN_TEST(test_content_collection_derivation);
 	RUN_TEST(test_authorization_target_mapping);
+	RUN_TEST(test_ssrf_guard_refused_and_allowed);
+	RUN_TEST(test_refused_address_classification);
+	RUN_TEST(test_fetch_job_file_format_and_sequence);
+	RUN_TEST(test_fetch_job_sequence_continues_from_existing);
+	RUN_TEST(test_dispatch_content_fetch_with_execute_cap_writes_job);
+	RUN_TEST(test_dispatch_content_fetch_url_unsafe_rejected);
+	RUN_TEST(test_dispatch_content_fetch_wrong_collection_cap_denied);
 	RUN_TEST(test_dispatch_with_write_cap_applies);
 	RUN_TEST(test_dispatch_without_a_valid_grant_is_cap_denied);
 	return 0;

@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <functional>
 #include <map>
 #include <string>
 #include <utility>
@@ -114,5 +115,44 @@ namespace Rrcp {
 			std::string _root;
 			int64_t _now;
 	};
+
+	// The kind→collection mapping for content-fetch
+	// (profiles/content-sync.md §4.3): the collection names which
+	// hub-owned object set fulfills the job.
+	const char* kindCollection(const std::string& kind);
+
+	// Hostname resolver seam for the SSRF guard (injectable for tests):
+	// returns the resolved addresses for *host*. nullptr resolves through
+	// the platform resolver.
+	using UrlResolver = std::function<std::vector<std::string>(const std::string&)>;
+
+	// The content-sync §6 SSRF guard, receiver-side mandatory for fetches.
+	// Refuses non-``http(s)``/``gemini`` schemes and any host resolving
+	// into loopback, link-local, RFC 1918, ULA, multicast, unspecified, or
+	// broadcast ranges. *resolve* overrides the platform resolver (tests).
+	// The resolved addresses are a policy check, not a pinned connection
+	// target — the actual fetch runs out-of-process in the reader
+	// pipeline, whose own guard is the rebinding backstop. Throws Error
+	// with a ``url-unsafe:``-prefixed reason on refusal.
+	void ssrfCheckUrl(const std::string& url, const UrlResolver& resolve = nullptr);
+
+	// True when *address* falls into a refused range (§6): IPv4 loopback,
+	// link-local, RFC 1918, multicast, unspecified, reserved, broadcast;
+	// IPv6 loopback, link-local fe80::/10, ULA fc00::/7, multicast
+	// ff00::/8, unspecified; and IPv4-mapped IPv6. Exposed for tests.
+	bool refusedAddress(const std::string& address);
+
+	// Write one ``reader/fetch`` job file into the gateway's inbox. The
+	// gateway's documented format: headers, a blank line, the body
+	// fields, then ``--end--``. The file name is an eight-digit sequence
+	// with the ``.msg`` suffix (continued from the inbox's existing
+	// entries). Returns the written path.
+	std::string writeFetchJob(
+		FileSystem* fs,
+		const std::string& inbox,
+		const std::string& url,
+		const std::string& kind,
+		const std::string& jobId = ""
+	);
 
 }

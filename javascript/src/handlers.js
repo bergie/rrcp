@@ -15,6 +15,7 @@ import {
   RELATION_WRITE,
   ShareAuthority,
 } from "./auth.js";
+import { ssrfCheckUrl, writeFetchJob } from "./content.js";
 import { buildLxmHandler } from "./commands/lxm.js";
 import { parseCcs } from "./custody.js";
 import { Envelope } from "./envelope.js";
@@ -227,6 +228,28 @@ export function buildHandlers(mounts, spool, identityHash, options = {}) {
             `rrcpd: content-sync ${stats.slots} slots, ${stats.items} items,` +
               ` ${stats.articles} articles, ${stats.stale} stale,` +
               ` ${stats.invalid} invalid\n`,
+          );
+        }
+      : undefined,
+
+    /**
+     * The §4.3 demand-driven fetch: the §5 execute authorization has
+     * already run; SSRF-guard the URL and drop a validated job file
+     * into the gateway's inbox — never an envelope (D14). Fulfillment
+     * is asynchronous: the result arrives as ordinary content-sync
+     * delivery.
+     *
+     * @param {any} envelope
+     * @param {Record<string, string>} args
+     */
+    "content-fetch": options.fetchInbox
+      ? async (envelope, args) => {
+          const url = args.url ?? "";
+          const kind = args.kind ?? "article";
+          await ssrfCheckUrl(url);
+          const path = await writeFetchJob(options.fetchInbox, url, kind);
+          process.stderr.write(
+            `rrcpd: content-fetch queued ${url} as ${path.split("/").pop()}\n`,
           );
         }
       : undefined,

@@ -12,9 +12,13 @@ payloads are stored verbatim. Rendered views are the client host's job.
 """
 
 import hashlib
+import ipaddress
 import os
 import re
+import socket
 import time
+import uuid
+from urllib.parse import urlsplit
 
 BLOCK_HEADER_RE = re.compile(
     r"^#! (?P<kind>[a-z]+) (?P<length>\d+)(?: (?P<fields>.*))?$"
@@ -286,3 +290,93 @@ def _write_key(path, key, value):
         pass
     lines.append(f"{key}={value}")
     _atomic_write(path, ("\n".join(lines) + "\n").encode())
+
+
+#: The kind→collection mapping for content-fetch (profiles/content-sync.md
+#: §4.3): the collection names which hub-owned object set fulfills the job.
+KIND_COLLECTIONS = {
+    "article": "feeds",
+    "image": "feeds",
+    "book": "books",
+}
+
+
+def kind_collection(kind):
+    """The collection a fetch job's ``kind`` maps to, or None."""
+    return KIND_COLLECTIONS.get(kind or "")
+
+
+def ssrf_check_url(url, resolve=None):
+    """The content-sync §6 SSRF guard, receiver-side mandatory for fetches.
+
+    Refuses non-``http(s)``/``gemini`` schemes and any host resolving
+    into loopback, link-local, RFC 1918, ULA, multicast, unspecified, or
+    broadcast ranges. *resolve* is an injectable resolver (hostname ->
+    iterable of ip strings) for tests; the default resolves through the
+    platform resolver at job-acceptance time. The resolved addresses are
+    a policy check, not a pinned connection target — the actual fetch
+    runs out-of-process in the reader pipeline, whose own guard is the
+    rebinding backstop. Raises :class:`ValueError` with a
+    ``url-unsafe:``-prefixed reason on refusal.
+    """
+    parts = urlsplit(url or "")
+    if parts.scheme not in ("http", "https", "gemini"):
+        raise ValueError(f"url-unsafe: refused scheme {parts.scheme!r}")
+    host = parts.hostname
+    if not host:
+        raise ValueError("url-unsafe: no host")
+    if parts.username or parts.password:
+        raise ValueError("url-unsafe: credentials in URL")
+    if resolve is None:
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except OSError as exc:
+            raise ValueError(f"url-unsafe: unresolvable host: {exc}") from None
+        addresses = {info[4][0] for info in infos}
+    else:
+        addresses = set(resolve(host))
+    for address in addresses:
+        ip = ipaddress.ip_address(address.split("%")[0])
+        refused = (
+            ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_unspecified
+            or ip.is_reserved
+        )
+        if not refused and ip.version == 4:
+            refused = ip.is_private  # RFC 1918
+        if not refused and ip.version == 6:
+            refused = ip.is_private  # ULA (fc00::/7)
+        if refused:
+            raise ValueError(f"url-unsafe: {host} resolves into a refused range ({ip})")
+
+
+def write_fetch_job(inbox, url, kind, job_id=None):
+    """Write one `reader/fetch` job file into the gateway's inbox.
+
+    The gateway's documented format: headers, a blank line, the body
+    fields, then ``--end--``. The file name is an eight-digit sequence
+    with the ``.msg`` suffix. Returns the written path.
+    """
+    os.makedirs(inbox, exist_ok=True)
+    sequence = 0
+    for name in os.listdir(inbox):
+        if name.endswith(".msg") and name[:8].isdigit():
+            sequence = max(sequence, int(name[:8]))
+    sequence += 1
+    job_id = job_id or uuid.uuid4().hex[:16]
+    content = (
+        f"schema: reader/fetch\n"
+        f"id: {job_id}\n"
+        f"\n"
+        f"url: {url}\n"
+        f"kind: {kind}\n"
+        f"--end--\n"
+    )
+    path = os.path.join(inbox, f"{sequence:08d}.msg")
+    staging = path + ".tmp"
+    with open(staging, "w") as handle:
+        handle.write(content)
+    os.replace(staging, path)
+    return path

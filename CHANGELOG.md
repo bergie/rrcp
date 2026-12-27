@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `content-fetch` receiver side (profiles/content-sync.md §4.3) in all three implementations: the daemon accepts `content-fetch` envelopes when started with `--fetch-inbox` (the gateway's `spool/out/fetch/`; C++ `NodeOptions.fetchInbox`), authorizes the sender's `execute` grant on `rrcp:content:<collection>` (the collection resolves identically in every port: an explicit `collection=` arg wins, then the slot naming convention — `feed-*` → `feeds`, `weather`/`tides-*` → `weather` — then the kind mapping, `article`/`image` → `feeds` and `book` → `books`, else `feeds`), applies the §6 SSRF guard (scheme allowlist including `gemini`, credential refusal, and a resolve check against loopback, link-local, RFC 1918, ULA, multicast, reserved, and unspecified ranges, covering IPv4-mapped IPv6; the C++ resolver is a seam so embedded hosts without DNS stubs inject it), and drops a validated `reader/fetch` `.msg` job file into the inbox with an incrementing eight-digit sequence. Fulfillment stays asynchronous: the result arrives as ordinary content-sync delivery. A URL refusing the guard rejects the job as `handler-error` — a noted simplification of the profile's rejection vocabulary. Tests: Python `test_content_sync.py` (26 tests), JavaScript `test/content.test.js` (23 tests), C++ `test_content` (22 tests) — the guard, the job format and sequence, the collection derivation precedence, and the authorized dispatch paths (`cap-denied` for a feeds cap on a `kind=book` fetch, `handler-error` for a refused URL, `unknown-cmd` without an inbox).
+
 ## [0.4.3] - 2026-12-27
 
 ### Added

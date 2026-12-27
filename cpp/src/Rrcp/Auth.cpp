@@ -10,6 +10,7 @@
 
 #include "Base64.h"
 #include "Bytes.h"
+#include "Content.h"
 #include "Sha256.h"
 
 #include <microReticulum/Cryptography/Ed25519.h>
@@ -64,6 +65,12 @@ namespace Rrcp {
 	}
 
 	std::string contentCollection(const std::map<std::string, std::string>& args) {
+		// precedence: explicit collection= arg, then the slot naming
+		// convention, then a content-fetch kind mapping, else feeds
+		auto collection = args.find("collection");
+		if (collection != args.end() && !collection->second.empty()) {
+			return collection->second;
+		}
 		auto slot = args.find("slot");
 		const std::string value = slot != args.end() ? slot->second : "";
 		if (value.rfind("feed-", 0) == 0) {
@@ -72,9 +79,10 @@ namespace Rrcp {
 		if (value == "weather" || value.rfind("tides-", 0) == 0) {
 			return "weather";
 		}
-		auto collection = args.find("collection");
-		if (collection != args.end() && !collection->second.empty()) {
-			return collection->second;
+		auto kind = args.find("kind");
+		const char* byKind = kindCollection(kind != args.end() ? kind->second : "");
+		if (byKind != nullptr) {
+			return byKind;
 		}
 		return "feeds";
 	}
@@ -106,6 +114,11 @@ namespace Rrcp {
 		if (cmd == "content-pull") {
 			out.objectId = std::string(CONTENT_OBJECT_PREFIX) + ":" + contentCollection(args);
 			out.relation = RELATION_READ;
+			return AuthRequirement::Required;
+		}
+		if (cmd == "content-fetch") {
+			out.objectId = std::string(CONTENT_OBJECT_PREFIX) + ":" + contentCollection(args);
+			out.relation = RELATION_EXECUTE;
 			return AuthRequirement::Required;
 		}
 		const char* relation = requiredRelation(cmd);

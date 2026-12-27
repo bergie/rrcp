@@ -105,6 +105,11 @@ namespace Rrcp {
 		// matching the reference daemons; set it to override the location.
 		std::string contentRoot;
 
+		// The §4.3 content-fetch job inbox (the gateway's
+		// ``spool/out/fetch/``): empty leaves the content-fetch receiver
+		// unregistered — the dispatcher answers unknown-cmd.
+		std::string fetchInbox;
+
 		std::string maxGrade = "z";
 		int64_t maxBytes = -1;
 

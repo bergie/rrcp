@@ -74,6 +74,7 @@ export async function main(argv = process.argv.slice(2)) {
       peer: { type: "string" },
       "rns-config": { type: "string" },
       "content-root": { type: "string" },
+      "fetch-inbox": { type: "string" },
       "max-file-bytes": { type: "number" },
       interval: { type: "number" },
       tcp: { type: "string", repeat: true },
@@ -207,7 +208,12 @@ async function runDaemon(options, parsed) {
     /** @type {Record<string, ShareMount>} */ (mounts),
     spool,
     identity.identityHash,
-    { policy, identity, contentStore },
+    {
+      policy,
+      identity,
+      contentStore,
+      fetchInbox: options["fetch-inbox"] ?? null,
+    },
   );
   const dispatcher = new Dispatcher(spool, policy, handlers);
   const transport = await Transport.create({

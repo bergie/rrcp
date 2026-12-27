@@ -28,7 +28,7 @@ from .auth import (
     owner_hash_from_public_key,
     parse_caps,
 )
-from .content import ContentStore
+from .content import ContentStore, ssrf_check_url, write_fetch_job
 from .custody import parse_ccs
 from .commands.lxm import build_lxm_handler
 from .dispatcher import Dispatcher
@@ -151,7 +151,7 @@ def parse_share_config(path):
     return shares, global_caps
 
 
-def build_handlers(mounts, spool, identity_hash, policy=None, identity=None, ttl=DEFAULT_TTL, now=None, content_store=None):
+def build_handlers(mounts, spool, identity_hash, policy=None, identity=None, ttl=DEFAULT_TTL, now=None, content_store=None, fetch_inbox=None):
     """Return the allowlisted §6.2 handlers wired to reply-job enqueueing.
 
     *mounts* maps share name to :class:`ShareMount`. Handlers route by
@@ -307,6 +307,21 @@ def build_handlers(mounts, spool, identity_hash, policy=None, identity=None, ttl
             file=sys.stderr,
         )
 
+    def content_fetch_handler(envelope, args, context=None):
+        """The §4.3 demand-driven fetch: the §5 execute authorization has
+        already run; SSRF-guard the URL and drop a validated job file
+        into the gateway's inbox — never an envelope (D14). Fulfillment
+        is asynchronous: the result arrives as ordinary content-sync
+        delivery."""
+        url = (args or {}).get("url", "")
+        kind = (args or {}).get("kind", "article")
+        ssrf_check_url(url)
+        path = write_fetch_job(fetch_inbox, url, kind)
+        print(
+            f"rrcpd: content-fetch queued {url} as {os.path.basename(path)}",
+            file=sys.stderr,
+        )
+
     return {
         "sync-manifest": sync_manifest,
         "sync-pull": sync_pull,
@@ -318,6 +333,13 @@ def build_handlers(mounts, spool, identity_hash, policy=None, identity=None, ttl
                 "content-sync": content_sync_handler,
             }
             if content_store is not None
+            else {}
+        ),
+        **(
+            {
+                "content-fetch": content_fetch_handler,
+            }
+            if fetch_inbox is not None
             else {}
         ),
         **(
@@ -478,6 +500,7 @@ def build_core(args, identity_hash, identity=None):
     )
     content_root = getattr(args, "content_root", None) or os.path.join(args.spool, "content")
     content_store = ContentStore(content_root, now=getattr(args, "now", None))
+    fetch_inbox = getattr(args, "fetch_inbox", None)
     handlers = build_handlers(
         mounts,
         spool,
@@ -485,6 +508,7 @@ def build_core(args, identity_hash, identity=None):
         policy=policy,
         identity=identity,
         content_store=content_store,
+        fetch_inbox=fetch_inbox,
     )
     dispatcher = Dispatcher(spool, policy, handlers)
     return spool, mounts, dispatcher
@@ -700,6 +724,12 @@ def main(argv=None):
         "--content-root",
         help="content-sync store root (default: <spool>/content); "
         "content-sync batches materialize here (profiles/content-sync.md §1)",
+    )
+    parser.add_argument(
+        "--fetch-inbox",
+        help="the gateway's spool/out/fetch directory: content-fetch jobs "
+        "are validated (§6 SSRF guard) and dropped here as reader/fetch "
+        ".msg files; without it content-fetch is not accepted",
     )
     parser.add_argument("--interval", type=int, default=30, help="scan interval seconds")
     parser.add_argument(

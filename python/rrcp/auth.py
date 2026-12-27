@@ -21,6 +21,8 @@ import base64
 import binascii
 import hashlib
 
+from .content import kind_collection
+
 from dacar.config import Config
 from dacar.crdt import StateVector
 from dacar.engine import Engine
@@ -108,20 +110,25 @@ def required_relation(cmd):
 def content_collection(args):
     """The content collection a content-* command's arguments name.
 
-    The collection is not carried in the envelope args (§4.1); it is
-    derived from the slot naming convention, with an explicit
-    ``collection=`` arg as the override:
+    An explicit ``collection=`` arg wins, then the slot naming
+    convention, then a content-fetch ``kind`` mapping, else ``feeds``:
 
+    * ``collection=`` arg, when present
     * ``feed-*`` slots -> ``feeds``
     * ``weather`` and ``tides-*`` slots -> ``weather``
-    * anything else -> the ``collection=`` arg or ``feeds``
+    * ``content-fetch`` jobs -> the kind's collection
+      (``kind=article``/``image`` -> ``feeds``, ``kind=book`` -> ``books``)
+    * anything else -> ``feeds``
     """
-    slot = (args or {}).get("slot", "")
+    args = args or {}
+    if args.get("collection"):
+        return args["collection"]
+    slot = args.get("slot", "")
     if slot.startswith("feed-"):
         return "feeds"
     if slot == "weather" or slot.startswith("tides-"):
         return "weather"
-    return (args or {}).get("collection", "feeds")
+    return kind_collection(args.get("kind")) or "feeds"
 
 
 def authorization_target(cmd, args):
@@ -142,6 +149,8 @@ def authorization_target(cmd, args):
         return f"rrcp:content:{content_collection(args)}", RELATION_WRITE
     if cmd == "content-pull":
         return f"rrcp:content:{content_collection(args)}", RELATION_READ
+    if cmd == "content-fetch":
+        return f"rrcp:content:{content_collection(args)}", RELATION_EXECUTE
     relation = _RELATION_BY_CMD.get(cmd)
     if relation is not None:
         share = (args or {}).get("share")

@@ -314,3 +314,179 @@ async function _writeKey(fs, path, key, value) {
   lines.push(`${key}=${value}`);
   await _atomicWrite(fs, path, ENCODER.encode(`${lines.join("\n")}\n`));
 }
+
+/** @returns {string} A fresh job id (eight hex chars). */
+function randomId() {
+  return globalThis.crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+}
+
+/**
+ * The kind→collection mapping for content-fetch (profiles/content-sync.md
+ * §4.3): the collection names which hub-owned object set fulfills the job.
+ */
+export const KIND_COLLECTIONS = {
+  article: "feeds",
+  image: "feeds",
+  book: "books",
+};
+
+/**
+ * The collection a fetch job's `kind` maps to, or null.
+ *
+ * @param {string|undefined} kind
+ * @returns {string|null}
+ */
+export function kindCollection(kind) {
+  return KIND_COLLECTIONS[kind ?? ""] ?? null;
+}
+
+/**
+ * The content-sync §6 SSRF guard, receiver-side mandatory for fetches.
+ * Refuses non-`http(s)`/`gemini` schemes and any host resolving into
+ * loopback, link-local, RFC 1918, ULA, multicast, unspecified, or
+ * broadcast ranges. `resolve` is an injectable resolver (hostname →
+ * iterable of ip strings) for tests; the default resolves through the
+ * platform resolver at job-acceptance time. The resolved addresses are
+ * a policy check, not a pinned connection target — the actual fetch
+ * runs out-of-process in the reader pipeline, whose own guard is the
+ * rebinding backstop. Throws with a `url-unsafe:`-prefixed reason.
+ *
+ * @param {string} url
+ * @param {{ resolve?: (host: string) => Iterable<string> }} [options]
+ * @returns {Promise<void>} resolves when the URL is allowed
+ */
+export async function ssrfCheckUrl(url, { resolve } = {}) {
+  const parts = parseUrl(url);
+  if (parts.scheme !== "http" && parts.scheme !== "https" && parts.scheme !== "gemini") {
+    throw new Error(`url-unsafe: refused scheme ${JSON.stringify(parts.scheme)}`);
+  }
+  const host = parts.hostname;
+  if (!host) throw new Error("url-unsafe: no host");
+  if (parts.username || parts.password) {
+    throw new Error("url-unsafe: credentials in URL");
+  }
+  let addresses;
+  if (resolve) {
+    addresses = new Set(resolve(host));
+  } else {
+    const { lookup } = await import("node:dns/promises");
+    try {
+      const infos = await lookup(host, { all: true, verbatim: true });
+      addresses = new Set(infos.map((info) => info.address));
+    } catch {
+      throw new Error(`url-unsafe: unresolvable host: ${host}`);
+    }
+  }
+  for (const address of addresses) {
+    if (refusedAddress(address)) {
+      throw new Error(
+        `url-unsafe: ${host} resolves into a refused range (${address})`,
+      );
+    }
+  }
+}
+
+/**
+ * @param {string} url
+ * @returns {{ scheme: string, hostname: string, username: string, password: string }}
+ */
+function parseUrl(url) {
+  const match = /^([a-z]+):(\/\/)?([^/?#]*)(?:[/?#].*)?$/i.exec(url ?? "");
+  if (!match) return { scheme: "", hostname: "", username: "", password: "" };
+  const scheme = match[1].toLowerCase();
+  const authority = match[3] ?? "";
+  let hostPart = authority;
+  let username = "";
+  let password = "";
+  const at = hostPart.lastIndexOf("@");
+  if (at !== -1) {
+    const creds = hostPart.slice(0, at);
+    hostPart = hostPart.slice(at + 1);
+    const colon = creds.indexOf(":");
+    username = colon === -1 ? creds : creds.slice(0, colon);
+    password = colon === -1 ? "" : creds.slice(colon + 1);
+  }
+  let hostname = hostPart;
+  const v6 = /^\[[^\]]+\]/.exec(hostPart);
+  if (v6) {
+    hostname = v6[0].slice(1, -1);
+  } else {
+    const colon = hostPart.indexOf(":");
+    if (colon !== -1) hostname = hostPart.slice(0, colon);
+  }
+  return { scheme, hostname, username, password };
+}
+
+/**
+ * True when *address* falls into a refused range (§6). Covers IPv4
+ * (loopback, link-local, RFC 1918, multicast, unspecified, reserved,
+ * broadcast), IPv6 (loopback, link-local fe80::/10, ULA fc00::/7,
+ * multicast ff00::/8, unspecified), and IPv4-mapped IPv6.
+ *
+ * @param {string} address
+ * @returns {boolean}
+ */
+export function refusedAddress(address) {
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address);
+  if (mapped) return refusedAddress(mapped[1]);
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(address);
+  if (v4) {
+    const octets = v4.slice(1).map(Number);
+    if (octets.some((o) => o > 255)) return false;
+    const [a, b] = octets;
+    if (a === 0 || a === 10 || a === 127) return true; // this-network, RFC 1918, loopback
+    if (a === 169 && b === 254) return true; // link-local (incl. cloud metadata)
+    if (a === 172 && b >= 16 && b <= 31) return true; // RFC 1918
+    if (a === 192 && b === 168) return true; // RFC 1918
+    if (a === 192 && b === 0) return true; // protocol assignments / 6to4 relay
+    if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking
+    if (a >= 224) return true; // multicast (224/4), reserved (240/4), broadcast
+    return false;
+  }
+  const v6 = address.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!v6.includes(":")) return false;
+  if (v6 === "::" || v6 === "::1") return true; // unspecified, loopback
+  const head = v6.split(":")[0];
+  if (head.startsWith("fe") || head.startsWith("fc") || head.startsWith("fd")) {
+    return true; // link-local fe80::/10, ULA fc00::/7
+  }
+  if (head.startsWith("ff")) return true; // multicast ff00::/8
+  return false;
+}
+
+/**
+ * Write one `reader/fetch` job file into the gateway's inbox. The
+ * gateway's documented format: headers, a blank line, the body fields,
+ * then `--end--`. The file name is an eight-digit sequence with the
+ * `.msg` suffix. Returns the written path.
+ *
+ * @param {string} inbox
+ * @param {string} url
+ * @param {string} kind
+ * @param {string} [jobId]
+ * @param {{ fs?: import('./fs/node.js').FS }} [options]
+ * @returns {Promise<string>}
+ */
+export async function writeFetchJob(inbox, url, kind, jobId, { fs = nodeFs } = {}) {
+  await fs.mkdir(inbox, { recursive: true });
+  let sequence = 0;
+  for (const name of await fs.readdir(inbox)) {
+    if (name.endsWith(".msg") && /^\d{8}\.msg$/.test(name)) {
+      sequence = Math.max(sequence, parseInt(name.slice(0, 8), 10));
+    }
+  }
+  sequence += 1;
+  const id = jobId ?? randomId();
+  const content =
+    `schema: reader/fetch\n` +
+    `id: ${id}\n` +
+    `\n` +
+    `url: ${url}\n` +
+    `kind: ${kind}\n` +
+    `--end--\n`;
+  const path = joinPath(inbox, `${String(sequence).padStart(8, "0")}.msg`);
+  const staging = `${path}.tmp`;
+  await fs.writeFile(staging, ENCODER.encode(content));
+  await fs.rename(staging, path);
+  return path;
+}

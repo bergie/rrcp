@@ -177,7 +177,7 @@ namespace Rrcp {
 		));
 		_handlers = buildHandlers(
 			_mounts, *_spool, bytesToHex(_identityHash), DEFAULT_TTL, options.now,
-			_contentStore.get()
+			_contentStore.get(), options.fetchInbox
 		);
 		_dispatcher = std::unique_ptr<Dispatcher>(
 			new Dispatcher(_spool.get(), _policy.get(), _handlers, options.now)
