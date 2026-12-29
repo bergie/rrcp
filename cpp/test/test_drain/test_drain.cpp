@@ -37,5 +37,5 @@ void test_grade_a_is_budgeted(void) {
 int main(void) {
 	RUN_TEST(test_flash_and_bulk_grades_are_never_budgeted);
 	RUN_TEST(test_grade_a_is_budgeted);
-	return 0;
+	return UNITY_END();
 }
