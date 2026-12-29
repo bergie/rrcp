@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `rrcpd` never drains from RNS callback threads any more. `_link_established` and `_outbound_established` called `drain()`, whose job sends block on RNS's packet-processing thread — a blocked RNS thread freezes ALL inbound processing of the process, so announces, link requests and resource part requests stop arriving while the drain waits (observed live on three nodes: the VPS daemon's announce stream stopped 23.5 hours after start, the laptop daemon's five minutes after its first link came up with the migration backlog queued, and the boat daemon held every laptop resource advertisement unanswered with no part requests). The daemon loop drains on its own thread every cycle anyway, so the first send after link establishment now waits at most one loop tick. Python `test_drain_fairness.py::RnsCallbackThreadTests` pins that the RNS callbacks register the link and never drain.
+
 ## [0.4.5] - 2026-12-27
 
 ### Added
