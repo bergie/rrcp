@@ -192,8 +192,17 @@ class TransportIntegrationTests(unittest.TestCase):
                 "no path to peer learned from announce",
             )
             transport.connect(peer_hash)
+
+            # The RNS link callbacks no longer drain (they run on RNS's
+            # packet thread and must never block); pump the drain here like
+            # the daemon loop does.
+            def pump_drain():
+                for link in list(transport.links):
+                    transport.drain(link)
+                return not spool.jobs("tx")
+
             self.assertTrue(
-                _await(lambda: not spool.jobs("tx"), timeout=45),
+                _await(pump_drain, timeout=45),
                 "spool never drained",
             )
             self.assertEqual(transport.events[-1][:2], ("sent", "00000002"))

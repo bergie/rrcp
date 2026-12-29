@@ -212,7 +212,15 @@ class Transport:
         link.set_resource_strategy(RNS.Link.ACCEPT_APP)
         link.set_resource_callback(lambda resource: True)
         link.set_resource_concluded_callback(self._resource_concluded)
-        self.drain(link)
+        # No drain here. RNS fires this callback on its packet-processing
+        # thread; drain() blocks on job sends (up to the 30 s exec timeout,
+        # longer for a stalled resource), and a blocked RNS thread freezes
+        # ALL inbound processing of the process — announces, link requests
+        # and resource part requests all stop arriving (observed live on
+        # three nodes: the daemon froze minutes after its first link came
+        # up, with a large backlog queued for the drain). The daemon loop
+        # drains every cycle anyway, so the first send waits at most one
+        # loop tick.
 
     def _link_closed(self, closed):
         """Prune a dead link so the daemon reconnects instead of draining
@@ -233,7 +241,7 @@ class Transport:
         link.set_resource_concluded_callback(self._resource_concluded)
         # attest our identity so the peer can authorize caps against it
         link.identify(self.identity)
-        self.drain(link)
+        # No drain here: see _link_established — the daemon loop drains.
 
     def has_link_to(self, destination_hash):
         """True when an established link's identified peer matches

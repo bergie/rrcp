@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 from rrcp import Envelope, Spool
 from rrcp.transport import A_GRADE_BUDGET, Transport
@@ -28,6 +29,56 @@ class FakeLink:
 
     def get_remote_identity(self):
         return bytes.fromhex(self._destination_hash)
+
+    def set_link_closed_callback(self, callback):
+        self._closed_callback = callback
+
+    def set_resource_strategy(self, strategy):
+        self._resource_strategy = strategy
+
+    def set_resource_callback(self, callback):
+        self._resource_callback = callback
+
+    def set_resource_concluded_callback(self, callback):
+        self._resource_concluded_callback = callback
+
+    def identify(self, identity):
+        self._identified = identity
+
+
+class RnsCallbackThreadTests(unittest.TestCase):
+    """The RNS link-established callbacks run on RNS's packet-processing
+    thread. Any blocking work there (drain waits on job sends for tens of
+    seconds) freezes ALL inbound processing of the process — announces,
+    link requests and resource part requests stop arriving while the
+    blocked drain holds the thread. Observed live on three nodes: the
+    daemon's announce stream stopped minutes after its first link came up
+    with a large backlog queued for the drain.
+
+    The regression guard: the RNS callbacks must not drain. The daemon
+    loop drains on its own thread every cycle."""
+
+    def _transport(self):
+        transport = Transport.__new__(Transport)
+        transport.identity = type("Identity", (), {"hash": bytes(range(64, 80))})()
+        transport.links = []
+        transport.events = []
+        return transport
+
+    def _established(self, transport):
+        transport._link_established(FakeLink(peer_dst()))
+        transport._outbound_established(FakeLink(peer_dst()))
+
+    def test_link_callbacks_do_not_drain(self):
+        transport = self._transport()
+        with mock.patch.object(Transport, "drain") as drain:
+            self._established(transport)
+        drain.assert_not_called()
+
+    def test_callbacks_still_register_the_link(self):
+        transport = self._transport()
+        self._established(transport)
+        self.assertEqual(len(transport.links), 2)
 
 
 class DrainFairnessTests(unittest.TestCase):
