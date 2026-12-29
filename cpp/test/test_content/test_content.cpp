@@ -348,11 +348,13 @@ void test_authorization_target_mapping(void) {
 // -- content-fetch (§4.3) -------------------------------------------------------
 
 void test_ssrf_guard_refused_and_allowed(void) {
-	Rrcp::UrlResolver publicHost =
-		[](const std::string&) { return std::vector<std::string>{ "93.184.216.34" }; };
-	Rrcp::ssrfCheckUrl("https://example.com/marine/yanmar-cooling", publicHost);
+	// each case resolves to its own addresses (the Python test's shape):
+	// the guard refuses on the RESOLVED address, not the URL text
+	Rrcp::ssrfCheckUrl("https://example.com/marine/yanmar-cooling",
+		[](const std::string&) { return std::vector<std::string>{ "93.184.216.34" }; });
 	// allowed scheme: gemini rides the §6 allowlist too
-	Rrcp::ssrfCheckUrl("gemini://example.org/notes.gmi", publicHost);
+	Rrcp::ssrfCheckUrl("gemini://example.org/notes.gmi",
+		[](const std::string&) { return std::vector<std::string>{ "93.184.216.34" }; });
 
 	const std::vector<std::pair<std::string, std::vector<std::string>>> refused = {
 		{ "http://127.0.0.1/x", { "127.0.0.1" } },
@@ -367,14 +369,16 @@ void test_ssrf_guard_refused_and_allowed(void) {
 	};
 	for (const auto& entry : refused) {
 		try {
-			Rrcp::ssrfCheckUrl(entry.first, publicHost);
-			(void)RrcpTest::bytesOf(entry.first);
+			const std::vector<std::string> resolved = entry.second;
+			Rrcp::ssrfCheckUrl(entry.first,
+				[resolved](const std::string&) { return resolved; });
 			TEST_FAIL_MESSAGE(entry.first.c_str());
 		} catch (const Rrcp::Error& error) {
 			TEST_ASSERT_NOT_NULL(strstr(error.what(), "url-unsafe:"));
 		}
 	}
-	TEST_ASSERT_THROW_RRCP(Rrcp::ssrfCheckUrl("not-a-url", publicHost));
+	TEST_ASSERT_THROW_RRCP(Rrcp::ssrfCheckUrl("not-a-url",
+		[](const std::string&) { return std::vector<std::string>{}; }));
 }
 
 void test_refused_address_classification(void) {
@@ -390,6 +394,25 @@ void test_refused_address_classification(void) {
 	for (const auto& address : allowed) {
 		TEST_ASSERT_FALSE_MESSAGE(Rrcp::refusedAddress(address), address.c_str());
 	}
+}
+
+void test_dotted_quad_parse_is_strict(void) {
+	int octets[4] = { 0, 0, 0, 0 };
+	// the refused set must parse, and parse to the written values
+	TEST_ASSERT_TRUE(Rrcp::parseDottedQuad("127.0.0.1", octets));
+	TEST_ASSERT_EQUAL_INT(127, octets[0]);
+	TEST_ASSERT_TRUE(Rrcp::parseDottedQuad("169.254.169.254", octets));
+	TEST_ASSERT_EQUAL_INT(169, octets[0]);
+	TEST_ASSERT_EQUAL_INT(254, octets[3]);
+	// malformed forms must not parse: the address then falls through to
+	// the IPv6 classification instead of trusting a partial read
+	TEST_ASSERT_FALSE(Rrcp::parseDottedQuad("999.1.1.1", octets));
+	TEST_ASSERT_FALSE(Rrcp::parseDottedQuad("10.0.0", octets));
+	TEST_ASSERT_FALSE(Rrcp::parseDottedQuad("10.0.0.1.5", octets));
+	TEST_ASSERT_FALSE(Rrcp::parseDottedQuad("10.0.0.", octets));
+	TEST_ASSERT_FALSE(Rrcp::parseDottedQuad("a.0.0.1", octets));
+	TEST_ASSERT_FALSE(Rrcp::parseDottedQuad("", octets));
+	TEST_ASSERT_FALSE(Rrcp::parseDottedQuad("10.0.0.1 ", octets));
 }
 
 void test_fetch_job_file_format_and_sequence(void) {
@@ -420,6 +443,14 @@ void test_fetch_job_sequence_continues_from_existing(void) {
 
 void test_dispatch_content_fetch_with_execute_cap_writes_job(void) {
 	fixture = new Fixture();
+	// the fixture builds its handlers WITHOUT a fetch inbox — a fetch
+	// inbox is a gateway-only wiring; build a second dispatcher with one
+	const std::string inbox = Rrcp::joinPath(fixture->tmp->path(), "gateway-inbox");
+	std::map<std::string, Rrcp::Handler> handlers = Rrcp::buildHandlers(
+		{}, *fixture->spool, textOf(peerBytes()), 604800, 1795679000,
+		fixture->contentStore.get(), inbox
+	);
+	Rrcp::Dispatcher dispatcher(fixture->spool.get(), fixture->policy.get(), handlers, 1795679000);
 	std::map<std::string, std::string> fields;
 	fields["v"] = "1";
 	fields["id"] = "cafebeef";
@@ -433,10 +464,9 @@ void test_dispatch_content_fetch_with_execute_cap_writes_job(void) {
 	fields["cap"] = fixture->authority->mintGrant("rrcp:content:feeds", Rrcp::RELATION_EXECUTE, fixture->peer());
 	Rrcp::Envelope envelope(fields, Rrcp::Bytes());
 	(void)fixture->spool->receive(envelope.serialize());
-	std::vector<Rrcp::Receipt> receipts = fixture->dispatch();
+	std::vector<Rrcp::Receipt> receipts = dispatcher.processRx("-", 1795679000, fixture->peer());
 	TEST_ASSERT_EQUAL_UINT32(1, receipts.size());
 	TEST_ASSERT_EQUAL_STRING("delivered", receipts[0].status.c_str());
-	const std::string inbox = Rrcp::joinPath(fixture->tmp->path(), "gateway-inbox");
 	TEST_ASSERT_EQUAL_UINT32(1, fs.listDir(inbox).size());
 	const std::string content = readFileText(Rrcp::joinPath(inbox, fs.listDir(inbox)[0]));
 	TEST_ASSERT_NOT_NULL(strstr(content.c_str(), "url: https://bergie.iki.fi/blog/some-post/"));
@@ -581,6 +611,7 @@ int main(void) {
 	RUN_TEST(test_authorization_target_mapping);
 	RUN_TEST(test_ssrf_guard_refused_and_allowed);
 	RUN_TEST(test_refused_address_classification);
+	RUN_TEST(test_dotted_quad_parse_is_strict);
 	RUN_TEST(test_fetch_job_file_format_and_sequence);
 	RUN_TEST(test_fetch_job_sequence_continues_from_existing);
 	RUN_TEST(test_dispatch_content_fetch_with_execute_cap_writes_job);
@@ -588,5 +619,5 @@ int main(void) {
 	RUN_TEST(test_dispatch_content_fetch_wrong_collection_cap_denied);
 	RUN_TEST(test_dispatch_with_write_cap_applies);
 	RUN_TEST(test_dispatch_without_a_valid_grant_is_cap_denied);
-	return 0;
+	return UNITY_END();
 }

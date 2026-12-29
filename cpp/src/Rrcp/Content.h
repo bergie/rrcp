@@ -142,6 +142,11 @@ namespace Rrcp {
 	// ff00::/8, unspecified; and IPv4-mapped IPv6. Exposed for tests.
 	bool refusedAddress(const std::string& address);
 
+	// Strict whole-string dotted-quad IPv4 parse into four octets. Hand
+	// rolled so the engine imports no scanf family (bare platforms such
+	// as SolarOS export none). Exposed for tests.
+	bool parseDottedQuad(const std::string& address, int (&octets)[4]);
+
 	// Write one ``reader/fetch`` job file into the gateway's inbox. The
 	// gateway's documented format: headers, a blank line, the body
 	// fields, then ``--end--``. The file name is an eight-digit sequence

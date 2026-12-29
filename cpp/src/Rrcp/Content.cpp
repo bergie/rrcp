@@ -548,15 +548,46 @@ const char* kindCollection(const std::string& kind) {
 	return nullptr;
 }
 
+bool parseDottedQuad(const std::string& address, int (&octets)[4]) {
+	// Whole-string dotted quad: four decimal fields 0..255 separated by
+	// dots. Digit runs accumulate with an overflow cap, so oversized
+	// fields fail instead of wrapping — a field over 255 rejects the
+	// whole parse (the address then falls through to the IPv6
+	// classification rather than trusting a partial read).
+	size_t index = 0;
+	for (int field = 0; field < 4; ++field) {
+		if (index >= address.size() || address[index] < '0' || address[index] > '9') {
+			return false;
+		}
+		int value = 0;
+		while (index < address.size() && address[index] >= '0' && address[index] <= '9') {
+			value = value * 10 + (address[index] - '0');
+			if (value > 255) {
+				return false;
+			}
+			++index;
+		}
+		octets[field] = value;
+		if (field < 3) {
+			if (index >= address.size() || address[index] != '.') {
+				return false;
+			}
+			++index;
+		}
+	}
+	return index == address.size();
+}
+
 bool refusedAddress(const std::string& address) {
 	// IPv4-mapped IPv6 (::ffff:a.b.c.d) reduces to its IPv4 rules
 	if (address.rfind("::ffff:", 0) == 0 || address.rfind("::FFFF:", 0) == 0) {
 		return refusedAddress(address.substr(7));
 	}
-	// dotted-quad IPv4
+	// dotted-quad IPv4, parsed by hand so the engine never imports
+	// sscanf (bare platforms such as SolarOS export no scanf family)
 	{
 		int octets[4] = { 0, 0, 0, 0 };
-		if (std::sscanf(address.c_str(), "%d.%d.%d.%d", &octets[0], &octets[1], &octets[2], &octets[3]) == 4) {
+		if (parseDottedQuad(address, octets)) {
 			const int a = octets[0], b = octets[1];
 			bool valid = true;
 			for (int octet : octets) {
