@@ -483,6 +483,20 @@ namespace {
 		g_stack->node->runOnce();
 	}
 
+	// Destroying a node must deregister its transport destination: micro-
+	// Reticulum's Destination destructor deliberately skips deregistration
+	// (it may run during transport teardown), so without Rrcp::Transport's
+	// destructor the same-identity rebuild below failed with "already
+	// registered". The rebuild also exercises a second registration over
+	// the same identity on the suite's one RNS stack.
+	void test_same_identity_node_rebuild_after_destroy(void) {
+		g_stack->node.reset();
+		g_stack->node = g_stack->build(mintOptions(), g_stack->identity);
+		TEST_ASSERT_NOT_NULL(g_stack->node.get());
+		TEST_ASSERT_FALSE(g_stack->node->destinationHash().empty());
+		g_stack->node->runOnce();
+	}
+
 }
 
 int main(void) {
@@ -523,5 +537,6 @@ int main(void) {
 	RUN_TEST(test_provision_mode_merges_caps_per_share);
 	RUN_TEST(test_provision_mode_accepts_unlabeled_caps_for_a_single_share);
 	RUN_TEST(test_runonce_smoke);
+	RUN_TEST(test_same_identity_node_rebuild_after_destroy);
 	return UNITY_END();
 }

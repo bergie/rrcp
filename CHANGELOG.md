@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Destroying a C++ node leaves its `rrcp.transport` destination registered with the shared RNS Transport, so restarting a node with the same identity in the same process failed with "already registered": microReticulum's `Destination` destructor deliberately skips deregistration (it may run during transport teardown — see its own CBA comment). `Transport::~Transport` now deregisters its destination — except during static teardown, where RNS's file-scope tables are destroyed in an unspecified order relative to host statics and deregistering faults (observed as a segfault in `RNS::Bytes::compare` at process exit). The two phases are separated by an atexit sentinel the first constructor registers: atexit handlers registered during `main()` run before every static destructor ([basic.start.term]), so a mid-process node rebuild still deregisters while static-destruction teardown skips it. (`Reticulum::get_instance()` cannot serve as the guard: microReticulum returns a static NONE-type handle the real constructor never assigns, so it always reads false.) The `test_node` suite gained the same-identity rebuild test that failed before the destructor existed.
+
 ## [0.4.6] - 2026-12-29
 
 ### Fixed

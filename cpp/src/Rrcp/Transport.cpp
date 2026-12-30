@@ -8,6 +8,8 @@
 
 #include <cstdio>
 
+#include <cstdlib>
+
 #include "Custody.h"
 #include "Grades.h"
 
@@ -85,6 +87,39 @@ namespace Rrcp {
 			g_resource_complete = resource.status() == RNS::Type::Resource::COMPLETE;
 		}
 
+		// The static-teardown sentinel (see ~Transport): set by an atexit
+		// handler the first Transport constructor registers, which runs
+		// before every static destructor ([basic.start.term]).
+		bool g_static_teardown = false;
+
+	}
+
+	Transport::~Transport() {
+		/* microReticulum's Destination destructor skips deregistration (it
+		 * may run while the transport's own collections are being torn
+		 * down), so destroying a node leaves the rrcp transport destination
+		 * registered with the shared Transport — the next start of a node
+		 * with the same identity then fails with "already registered".
+		 * Deregister here, while this object is alive and the shared
+		 * collections are stable.
+		 *
+		 * Except during static teardown: RNS's file-scope statics (the
+		 * destination table among them) are destroyed in an unspecified
+		 * order relative to a host's own statics, and deregistering into an
+		 * already-destroyed table faults (observed as a segfault in
+		 * RNS::Bytes::compare at process exit). The g_static_teardown
+		 * sentinel — set by an atexit handler the first constructor
+		 * registers — separates the two phases: atexit handlers registered
+		 * during main() run before every static destructor
+		 * ([basic.start.term]), so a Transport destroyed through static
+		 * destruction skips the deregister while a mid-process node rebuild
+		 * still deregisters. Reticulum::get_instance() cannot serve as the
+		 * guard: microReticulum returns a static NONE-type handle the real
+		 * constructor never assigns, so it always reads false. */
+		if (g_static_teardown) {
+			return;
+		}
+		RNS::Transport::deregister_destination(_destination);
 	}
 
 	Transport::Transport(
@@ -112,6 +147,15 @@ namespace Rrcp {
 			"transport"
 		)
 	{
+		// register the static-teardown sentinel once (see ~Transport):
+		// atexit handlers registered during main() run before every static
+		// destructor, so the flag is set before RNS's file-scope statics —
+		// and any host static — are destroyed
+		static const bool teardown_sentinel_registered = []() {
+			std::atexit([]() { g_static_teardown = true; });
+			return true;
+		}();
+		(void)teardown_sentinel_registered;
 		g_active = this;
 		_destination.accepts_links(true);
 		_destination.set_link_established_callback(onDestinationLinkEstablished);

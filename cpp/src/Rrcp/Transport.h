@@ -98,6 +98,8 @@ namespace Rrcp {
 		public:
 			// Exactly one Transport may be active per process (see the pump
 			// model note in the header comment).
+			~Transport();
+
 			Transport(
 				RNS::Identity& identity,
 				Spool* spool,
